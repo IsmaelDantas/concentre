@@ -7,6 +7,7 @@ pub mod gui;
 mod icon;
 pub mod pomodoro;
 mod sound;
+pub mod stats;
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run_gui(config_dir_name: &str) {
