@@ -175,6 +175,112 @@ impl StatsPeriod {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Locale {
+    PtBr,
+    En,
+}
+
+impl Locale {
+    pub fn from_str_lossy(s: &str) -> Self {
+        let lower = s.to_ascii_lowercase();
+        if lower == "en" || lower.starts_with("en-") || lower.starts_with("en_") {
+            Locale::En
+        } else {
+            Locale::PtBr
+        }
+    }
+
+    fn short_month(self, month: u32) -> &'static str {
+        match self {
+            Locale::PtBr => match month {
+                1 => "Jan",
+                2 => "Fev",
+                3 => "Mar",
+                4 => "Abr",
+                5 => "Mai",
+                6 => "Jun",
+                7 => "Jul",
+                8 => "Ago",
+                9 => "Set",
+                10 => "Out",
+                11 => "Nov",
+                _ => "Dez",
+            },
+            Locale::En => match month {
+                1 => "Jan",
+                2 => "Feb",
+                3 => "Mar",
+                4 => "Apr",
+                5 => "May",
+                6 => "Jun",
+                7 => "Jul",
+                8 => "Aug",
+                9 => "Sep",
+                10 => "Oct",
+                11 => "Nov",
+                _ => "Dec",
+            },
+        }
+    }
+
+    fn full_month(self, month: u32) -> &'static str {
+        match self {
+            Locale::PtBr => match month {
+                1 => "Janeiro",
+                2 => "Fevereiro",
+                3 => "Março",
+                4 => "Abril",
+                5 => "Maio",
+                6 => "Junho",
+                7 => "Julho",
+                8 => "Agosto",
+                9 => "Setembro",
+                10 => "Outubro",
+                11 => "Novembro",
+                _ => "Dezembro",
+            },
+            Locale::En => match month {
+                1 => "January",
+                2 => "February",
+                3 => "March",
+                4 => "April",
+                5 => "May",
+                6 => "June",
+                7 => "July",
+                8 => "August",
+                9 => "September",
+                10 => "October",
+                11 => "November",
+                _ => "December",
+            },
+        }
+    }
+
+    fn short_weekday(self, idx_mon_zero: usize) -> &'static str {
+        const PT: [&str; 7] = ["Seg", "Ter", "Qua", "Qui", "Sex", "Sáb", "Dom"];
+        const EN: [&str; 7] = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
+        match self {
+            Locale::PtBr => PT[idx_mon_zero.min(6)],
+            Locale::En => EN[idx_mon_zero.min(6)],
+        }
+    }
+
+    fn format_day_month(self, date: NaiveDate) -> String {
+        match self {
+            Locale::PtBr => format!("{:02} {}", date.day(), self.short_month(date.month())),
+            Locale::En => format!("{} {:02}", self.short_month(date.month()), date.day()),
+        }
+    }
+
+    fn default_manual_label(self) -> &'static str {
+        match self {
+            Locale::PtBr => "Ajuste manual",
+            Locale::En => "Manual adjustment",
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct LabelSummary {
     pub label: String,
@@ -669,6 +775,7 @@ impl StatsRuntime {
         delta_net_secs: i64,
         apply_to_gross: bool,
         label: &str,
+        locale: Locale,
     ) -> Result<()> {
         if delta_net_secs == 0 {
             return Ok(());
@@ -681,7 +788,7 @@ impl StatsRuntime {
         let entry_label = {
             let trimmed = label.trim();
             if trimmed.is_empty() {
-                "Manual adjustment".to_string()
+                locale.default_manual_label().to_string()
             } else {
                 trimmed.to_string()
             }
@@ -708,14 +815,20 @@ impl StatsRuntime {
         self.save_with_active()
     }
 
-    pub fn build_payload(&self, period: StatsPeriod, offset: i32, now_ts: i64) -> StatsPayload {
+    pub fn build_payload(
+        &self,
+        period: StatsPeriod,
+        offset: i32,
+        now_ts: i64,
+        locale: Locale,
+    ) -> StatsPayload {
         let clamped_offset = offset.min(0);
         match period {
             StatsPeriod::Daily => StatsPayload {
                 period: period.as_str().to_string(),
                 offset: clamped_offset,
                 config: self.store.config.clone(),
-                daily: Some(self.build_daily_view(clamped_offset, now_ts)),
+                daily: Some(self.build_daily_view(clamped_offset, now_ts, locale)),
                 weekly: None,
                 monthly: None,
             },
@@ -724,7 +837,7 @@ impl StatsRuntime {
                 offset: clamped_offset,
                 config: self.store.config.clone(),
                 daily: None,
-                weekly: Some(self.build_weekly_view(clamped_offset, now_ts)),
+                weekly: Some(self.build_weekly_view(clamped_offset, now_ts, locale)),
                 monthly: None,
             },
             StatsPeriod::Monthly => StatsPayload {
@@ -733,7 +846,7 @@ impl StatsRuntime {
                 config: self.store.config.clone(),
                 daily: None,
                 weekly: None,
-                monthly: Some(self.build_monthly_view(clamped_offset, now_ts)),
+                monthly: Some(self.build_monthly_view(clamped_offset, now_ts, locale)),
             },
         }
     }
@@ -778,17 +891,30 @@ impl StatsRuntime {
         )
     }
 
-    pub fn build_daily_view(&self, offset_days: i32, now_ts: i64) -> DailyStatsView {
+    pub fn build_daily_view(
+        &self,
+        offset_days: i32,
+        now_ts: i64,
+        locale: Locale,
+    ) -> DailyStatsView {
         let today = self.study_day_for(now_ts);
         let target = today + ChronoDuration::days(i64::from(offset_days));
         let study_day = Self::format_day(target);
         let is_today = target == today;
+        let day_month = locale.format_day_month(target);
         let display_label = if is_today {
-            format!("Today · {}", target.format("%b %d"))
+            match locale {
+                Locale::PtBr => format!("Hoje · {day_month}"),
+                Locale::En => format!("Today · {day_month}"),
+            }
         } else if target == today - ChronoDuration::days(1) {
-            format!("Yesterday · {}", target.format("%b %d"))
+            match locale {
+                Locale::PtBr => format!("Ontem · {day_month}"),
+                Locale::En => format!("Yesterday · {day_month}"),
+            }
         } else {
-            target.format("%a, %b %d").to_string()
+            let wd = locale.short_weekday(target.weekday().num_days_from_monday() as usize);
+            format!("{wd}, {day_month}")
         };
 
         let (raw_entries, active_id) = self.day_entries_with_active(&study_day, now_ts);
@@ -855,7 +981,12 @@ impl StatsRuntime {
         }
     }
 
-    pub fn build_weekly_view(&self, offset_weeks: i32, now_ts: i64) -> WeeklyStatsView {
+    pub fn build_weekly_view(
+        &self,
+        offset_weeks: i32,
+        now_ts: i64,
+        locale: Locale,
+    ) -> WeeklyStatsView {
         let today = self.study_day_for(now_ts);
         let current_week_start =
             today - ChronoDuration::days(i64::from(today.weekday().num_days_from_monday()));
@@ -864,12 +995,28 @@ impl StatsRuntime {
         let is_current_week = offset_weeks == 0;
 
         let range_label = if week_start.month() == week_end.month() {
-            format!("{}–{}", week_start.format("%b %d"), week_end.format("%d"))
+            match locale {
+                Locale::PtBr => format!(
+                    "{:02}–{:02} {}",
+                    week_start.day(),
+                    week_end.day(),
+                    locale.short_month(week_start.month())
+                ),
+                Locale::En => format!(
+                    "{} {:02}–{:02}",
+                    locale.short_month(week_start.month()),
+                    week_start.day(),
+                    week_end.day()
+                ),
+            }
         } else {
-            format!("{} – {}", week_start.format("%b %d"), week_end.format("%b %d"))
+            format!(
+                "{} – {}",
+                locale.format_day_month(week_start),
+                locale.format_day_month(week_end)
+            )
         };
 
-        let short_names = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
         let mut days = Vec::with_capacity(7);
         let mut all_entries = Vec::new();
         let mut total_net = 0u64;
@@ -894,7 +1041,7 @@ impl StatsRuntime {
             let daily_goal = self.store.config.daily_goal_secs;
             days.push(WeekDayPoint {
                 study_day: day_str,
-                short_label: short_names[i].to_string(),
+                short_label: locale.short_weekday(i).to_string(),
                 day_offset_from_today: (day - today).num_days() as i32,
                 net_secs: totals.net_secs,
                 gross_secs: totals.gross_secs,
@@ -935,7 +1082,12 @@ impl StatsRuntime {
         }
     }
 
-    pub fn build_monthly_view(&self, offset_months: i32, now_ts: i64) -> MonthlyStatsView {
+    pub fn build_monthly_view(
+        &self,
+        offset_months: i32,
+        now_ts: i64,
+        locale: Locale,
+    ) -> MonthlyStatsView {
         let today = self.study_day_for(now_ts);
         let total_months = today.year() * 12 + (today.month0() as i32) + offset_months;
         let year = total_months.div_euclid(12);
@@ -949,7 +1101,7 @@ impl StatsRuntime {
         .unwrap_or(first_day);
         let days_in_month = (next_month - first_day).num_days() as u32;
         let leading_empty_slots = first_day.weekday().num_days_from_monday() as u8;
-        let month_label = first_day.format("%B %Y").to_string();
+        let month_label = format!("{} {}", locale.full_month(first_day.month()), first_day.year());
         let is_current_month = offset_months == 0;
 
         let mut cells = Vec::with_capacity(days_in_month as usize);
@@ -978,7 +1130,7 @@ impl StatsRuntime {
                     max_net = totals.net_secs;
                     best_day = Some(BestDayDto {
                         study_day: day_str.clone(),
-                        display_label: day.format("%b %d").to_string(),
+                        display_label: locale.format_day_month(day),
                         net_secs: totals.net_secs,
                     });
                 }
@@ -1359,7 +1511,7 @@ mod tests {
         }
         rt.on_interrupt(t0 + 29);
 
-        let daily = rt.build_daily_view(0, t0 + 29);
+        let daily = rt.build_daily_view(0, t0 + 29, Locale::En);
         assert_eq!(daily.net_secs, 14);
         assert_eq!(daily.break_secs, 5);
         // Inter-block gaps: (15 - 10) = 5s and (25 - 20) = 5s => 10s
@@ -1418,7 +1570,7 @@ mod tests {
         });
 
         // Default max_pause_gap_secs = 1800 (30m)
-        let daily_30 = rt.build_daily_view(0, t0 + 8700);
+        let daily_30 = rt.build_daily_view(0, t0 + 8700, Locale::En);
         assert_eq!(daily_30.net_secs, 4500);
         assert_eq!(daily_30.pause_secs, 300 + 600); // 45m explicit & 60m inter-block discarded
         assert_eq!(daily_30.gross_secs, 5400);
@@ -1427,7 +1579,7 @@ mod tests {
         let mut cfg = rt.config().clone();
         cfg.max_pause_gap_secs = 3600;
         rt.update_config(cfg).unwrap();
-        let daily_60 = rt.build_daily_view(0, t0 + 8700);
+        let daily_60 = rt.build_daily_view(0, t0 + 8700, Locale::En);
         assert_eq!(daily_60.net_secs, 4500);
         assert_eq!(daily_60.pause_secs, 300 + 2700 + 600 + 3600);
         assert_eq!(daily_60.gross_secs, 4500 + 300 + 2700 + 600 + 3600);
@@ -1467,28 +1619,28 @@ mod tests {
         let now = utc_ts(2026, 12, 30, 12, 0, 0);
 
         // +30m to both Net & Gross
-        rt.add_manual_adjustment(now, "2026-12-30", 1800, true, "Reading PDF")
+        rt.add_manual_adjustment(now, "2026-12-30", 1800, true, "Reading PDF", Locale::En)
             .unwrap();
         // +15m to Net only
-        rt.add_manual_adjustment(now + 10, "2026-12-30", 900, false, "Bonus review")
+        rt.add_manual_adjustment(now + 10, "2026-12-30", 900, false, "Bonus review", Locale::En)
             .unwrap();
 
-        let d = rt.build_daily_view(0, now + 20);
+        let d = rt.build_daily_view(0, now + 20, Locale::En);
         assert_eq!(d.net_secs, 2700);
         assert_eq!(d.gross_secs, 1800);
         assert_eq!(d.efficiency_pct, 100.0);
 
         // -60m clamps safely to 0
-        rt.add_manual_adjustment(now + 20, "2026-12-30", -3600, true, "Undo")
+        rt.add_manual_adjustment(now + 20, "2026-12-30", -3600, true, "Undo", Locale::En)
             .unwrap();
-        let d2 = rt.build_daily_view(0, now + 30);
+        let d2 = rt.build_daily_view(0, now + 30, Locale::En);
         assert_eq!(d2.net_secs, 0);
         assert_eq!(d2.gross_secs, 0);
 
         // Delete the undo entry -> totals recover
         let undo_id = d2.entries[0].id.clone();
         rt.delete_entry(&undo_id).unwrap();
-        let d3 = rt.build_daily_view(0, now + 30);
+        let d3 = rt.build_daily_view(0, now + 30, Locale::En);
         assert_eq!(d3.net_secs, 2700);
         assert_eq!(d3.gross_secs, 1800);
     }
@@ -1504,7 +1656,7 @@ mod tests {
 
         // Wednesday 2026-12-30: remaining study days = Wed, Thu, Fri, Sat = 4 days
         let wed = utc_ts(2026, 12, 30, 12, 0, 0);
-        let w = rt.build_weekly_view(0, wed);
+        let w = rt.build_weekly_view(0, wed, Locale::En);
         assert_eq!(w.remaining_study_days, 4);
         assert_eq!(w.required_daily_secs, 3 * 3600);
         assert!(!w.days[6].is_study_day);
@@ -1539,7 +1691,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let mut rt = StatsRuntime::new_for_test(dir.path().join("stats.json"), 0);
         let now = utc_ts(2026, 12, 30, 15, 0, 0);
-        rt.add_manual_adjustment(now, "2026-12-30", 1200, true, "Law, Part \"A\"")
+        rt.add_manual_adjustment(now, "2026-12-30", 1200, true, "Law, Part \"A\"", Locale::En)
             .unwrap();
 
         let json_path = dir.path().join("backup.json");
@@ -1562,14 +1714,14 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let mut rt = StatsRuntime::new_for_test(dir.path().join("stats.json"), 0);
         let now = utc_ts(2026, 12, 30, 14, 0, 0);
-        rt.add_manual_adjustment(now, "2026-12-28", 3600, true, "Math")
+        rt.add_manual_adjustment(now, "2026-12-28", 3600, true, "Math", Locale::En)
             .unwrap();
-        rt.add_manual_adjustment(now, "2026-12-30", 4 * 3600, true, "Law")
+        rt.add_manual_adjustment(now, "2026-12-30", 4 * 3600, true, "Law", Locale::En)
             .unwrap();
-        rt.add_manual_adjustment(now, "2026-12-30", 2 * 3600, true, "Math")
+        rt.add_manual_adjustment(now, "2026-12-30", 2 * 3600, true, "Math", Locale::En)
             .unwrap();
 
-        let m = rt.build_monthly_view(0, now);
+        let m = rt.build_monthly_view(0, now, Locale::En);
         assert_eq!(m.month_label, "December 2026");
         assert_eq!(m.active_days, 2);
         assert_eq!(m.days_met_goal, 1);
@@ -1579,5 +1731,35 @@ mod tests {
         assert_eq!(m.days[29].intensity, 4);
         assert_eq!(m.label_breakdown[0].label, "Law");
         assert_eq!(m.label_breakdown[1].label, "Math");
+    }
+
+    #[test]
+    fn pt_br_locale_formats_dates_and_labels() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut rt = StatsRuntime::new_for_test(dir.path().join("stats.json"), 0);
+        let wed = utc_ts(2026, 12, 30, 14, 0, 0);
+
+        rt.add_manual_adjustment(wed, "2026-12-30", 1800, true, "", Locale::PtBr)
+            .unwrap();
+
+        let d_today = rt.build_daily_view(0, wed, Locale::PtBr);
+        let d_yest = rt.build_daily_view(-1, wed, Locale::PtBr);
+        let d_prev = rt.build_daily_view(-2, wed, Locale::PtBr);
+        let w = rt.build_weekly_view(0, wed, Locale::PtBr);
+        let m = rt.build_monthly_view(0, wed, Locale::PtBr);
+
+        assert_eq!(d_today.display_label, "Hoje · 30 Dez");
+        assert_eq!(d_yest.display_label, "Ontem · 29 Dez");
+        assert_eq!(d_prev.display_label, "Seg, 28 Dez");
+        assert_eq!(d_today.entries[0].label, "Ajuste manual");
+        assert_eq!(w.range_label, "28 Dez – 03 Jan");
+        assert_eq!(w.days[0].short_label, "Seg");
+        assert_eq!(w.days[6].short_label, "Dom");
+        assert_eq!(m.month_label, "Dezembro 2026");
+        assert_eq!(m.best_day.as_ref().unwrap().display_label, "30 Dez");
+        assert_eq!(Locale::from_str_lossy("en"), Locale::En);
+        assert_eq!(Locale::from_str_lossy("en-US"), Locale::En);
+        assert_eq!(Locale::from_str_lossy("pt-BR"), Locale::PtBr);
+        assert_eq!(Locale::from_str_lossy("unknown"), Locale::PtBr);
     }
 }

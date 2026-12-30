@@ -68,8 +68,51 @@ fn format_goal_duration(secs: u64) -> String {
 }
 
 struct MenuStates<R: Runtime> {
+    quit_menu: tauri::menu::MenuItem<R>,
+    skip_menu: tauri::menu::MenuItem<R>,
     toggle_visibility_menu: tauri::menu::MenuItem<R>,
     toggle_play_menu: tauri::menu::MenuItem<R>,
+    is_visible: bool,
+    is_running: bool,
+    locale: stats::Locale,
+}
+
+fn apply_tray_menu_locale<R: Runtime>(guard: &MenuStates<R>) {
+    let (skip_text, play_text, vis_text, quit_text) = match guard.locale {
+        stats::Locale::PtBr => (
+            "Pular",
+            if guard.is_running {
+                "Pausar"
+            } else {
+                "Iniciar"
+            },
+            if guard.is_visible {
+                "Ocultar"
+            } else {
+                "Mostrar"
+            },
+            "Sair",
+        ),
+        stats::Locale::En => (
+            "Skip",
+            if guard.is_running { "Pause" } else { "Play" },
+            if guard.is_visible { "Hide" } else { "Show" },
+            "Quit",
+        ),
+    };
+
+    if let Err(e) = guard.skip_menu.set_text(skip_text) {
+        eprintln!("Error setting skip MenuItem title: {e:?}.");
+    }
+    if let Err(e) = guard.toggle_play_menu.set_text(play_text) {
+        eprintln!("Error setting toggle_play MenuItem title: {e:?}.");
+    }
+    if let Err(e) = guard.toggle_visibility_menu.set_text(vis_text) {
+        eprintln!("Error setting toggle_visibility MenuItem title: {e:?}.");
+    }
+    if let Err(e) = guard.quit_menu.set_text(quit_text) {
+        eprintln!("Error setting quit MenuItem title: {e:?}.");
+    }
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -227,29 +270,27 @@ fn get_config_dir<R: Runtime>(
 
 fn toggle_main_window_visibility<R: Runtime>(app: &AppHandle<R>) {
     if let Some(window) = app.get_webview_window("main") {
-        let new_title = if window.is_visible().unwrap_or_default() {
+        let is_visible = if window.is_visible().unwrap_or_default() {
             #[cfg(target_os = "macos")]
             let _ = app.hide();
             #[cfg(not(target_os = "macos"))]
             let _ = window.hide();
-            "Show"
+            false
         } else {
             #[cfg(target_os = "macos")]
             let _ = app.show();
             let _ = window.show();
             let _ = window.set_focus();
-            "Hide"
+            true
         };
 
         let state: tauri::State<'_, AppMenuStates<R>> = app.state();
 
         let state_guard = state.0.lock();
         match state_guard {
-            Ok(guard) => {
-                let set_text_result = guard.toggle_visibility_menu.set_text(new_title);
-                if let Err(e) = set_text_result {
-                    eprintln!("Error setting MenuItem title: {e:?}.");
-                }
+            Ok(mut guard) => {
+                guard.is_visible = is_visible;
+                apply_tray_menu_locale(&guard);
             }
             Err(e) => eprintln!("Error getting state lock: {e:?}."),
         };
@@ -276,13 +317,34 @@ pub fn run_app<R: Runtime>(config_dir_name: &str, _builder: tauri::Builder<R>) {
 
             fs::create_dir_all(app.path().app_data_dir()?)?;
 
+            let config = read_config_from_disk(&config_dir_name_owned, app.path())?;
+            let config_dir = get_config_dir(&config_dir_name_owned, app.path())?;
+            let stats = stats::StatsRuntime::load_or_create(&config_dir);
+            let current_focus_label = config.default_focus_label.clone();
+            let locale = stats::Locale::from_str_lossy(&config.language);
+            let is_visible = !config.start_minimized;
+
             #[cfg(target_os = "macos")]
             app.set_activation_policy(tauri::ActivationPolicy::Accessory);
-            let quit = MenuItemBuilder::with_id("quit", "Quit").build(app)?;
+            let (skip_txt, play_txt, vis_txt, quit_txt) = match locale {
+                stats::Locale::PtBr => (
+                    "Pular",
+                    "Iniciar",
+                    if is_visible { "Ocultar" } else { "Mostrar" },
+                    "Sair",
+                ),
+                stats::Locale::En => (
+                    "Skip",
+                    "Play",
+                    if is_visible { "Hide" } else { "Show" },
+                    "Quit",
+                ),
+            };
+            let quit = MenuItemBuilder::with_id("quit", quit_txt).build(app)?;
             let toggle_visibility =
-                MenuItemBuilder::with_id("toggle_visibility", "Hide").build(app)?;
-            let skip = MenuItemBuilder::with_id("skip", "Skip").build(app)?;
-            let toggle_play = MenuItemBuilder::with_id("toggle_play", "Play").build(app)?;
+                MenuItemBuilder::with_id("toggle_visibility", vis_txt).build(app)?;
+            let skip = MenuItemBuilder::with_id("skip", skip_txt).build(app)?;
+            let toggle_play = MenuItemBuilder::with_id("toggle_play", play_txt).build(app)?;
 
             let tray_menu = MenuBuilder::new(app)
                 .item(&skip)
@@ -339,18 +401,12 @@ pub fn run_app<R: Runtime>(config_dir_name: &str, _builder: tauri::Builder<R>) {
                 eprintln!("Unable to create tray icon: {e}");
             }
 
-            let config = read_config_from_disk(&config_dir_name_owned, app.path())?;
-            let config_dir = get_config_dir(&config_dir_name_owned, app.path())?;
-            let stats = stats::StatsRuntime::load_or_create(&config_dir);
-            let current_focus_label = config.default_focus_label.clone();
-
             if let Some(window) = app.get_webview_window("main") {
                 if config.start_minimized {
                     #[cfg(target_os = "macos")]
                     let _ = app.hide();
                     #[cfg(not(target_os = "macos"))]
                     let _ = window.hide();
-                    let _ = toggle_visibility.set_text("Show");
                 };
 
                 let _ = window.set_always_on_top(config.always_on_top);
@@ -367,8 +423,13 @@ pub fn run_app<R: Runtime>(config_dir_name: &str, _builder: tauri::Builder<R>) {
             }))));
 
             app.manage(AppMenuStates(std::sync::Mutex::new(MenuStates {
+                quit_menu: quit,
+                skip_menu: skip,
                 toggle_visibility_menu: toggle_visibility,
                 toggle_play_menu: toggle_play,
+                is_visible,
+                is_running: false,
+                locale,
             })));
 
             app.manage(TrayIconCache(std::sync::Mutex::new(None)));
@@ -539,6 +600,7 @@ async fn tick(app_handle: AppHandle, tick_player: sound::TickPlayer) {
             &app.current_focus_label,
         );
         let notify_enabled = state_guard.config.desktop_notifications;
+        let locale = stats::Locale::from_str_lossy(&state_guard.config.language);
         let payload = state_guard.pomodoro.to_unborrowed();
         drop(state_guard);
 
@@ -548,15 +610,22 @@ async fn tick(app_handle: AppHandle, tick_player: sound::TickPlayer) {
             && notify_enabled
             && app_handle.notification().permission_state().ok() == Some(PermissionState::Granted)
         {
-            let body = format!(
-                "You reached {} of net focus today (goal: {}).",
-                format_goal_duration(notice.net_secs),
-                format_goal_duration(notice.daily_goal_secs)
-            );
+            let net_fmt = format_goal_duration(notice.net_secs);
+            let goal_fmt = format_goal_duration(notice.daily_goal_secs);
+            let (title, body) = match locale {
+                stats::Locale::PtBr => (
+                    "Meta diária de foco atingida",
+                    format!("Você atingiu {net_fmt} de foco líquido hoje (meta: {goal_fmt})."),
+                ),
+                stats::Locale::En => (
+                    "Daily Focus Goal Reached",
+                    format!("You reached {net_fmt} of net focus today (goal: {goal_fmt})."),
+                ),
+            };
             let _ = app_handle
                 .notification()
                 .builder()
-                .title("Daily Focus Goal Reached")
+                .title(title)
                 .body(body)
                 .show();
         }
@@ -634,13 +703,9 @@ async fn update_session_status<R: tauri::Runtime>(
     state: tauri::State<'_, AppMenuStates<R>>,
     status: String,
 ) -> CommandResult<()> {
-    let guard = state.0.lock().unwrap_or_else(|e| e.into_inner());
-
-    let label = if status == "running" { "Pause" } else { "Play" };
-    if let Err(e) = guard.toggle_play_menu.set_text(label) {
-        eprintln!("Error setting MenuItem title: {e:?}.");
-    }
-
+    let mut guard = state.0.lock().unwrap_or_else(|e| e.into_inner());
+    guard.is_running = status == "running";
+    apply_tray_menu_locale(&guard);
     Ok(())
 }
 
@@ -666,6 +731,17 @@ async fn update_config(
     if state_guard.current_focus_label == old_default_focus_label {
         state_guard.current_focus_label = config.default_focus_label.clone();
     }
+    let new_locale = stats::Locale::from_str_lossy(&config.language);
+    let snapshot = state_guard.pomodoro.to_unborrowed();
+    drop(state_guard);
+
+    if let Some(menu_state) = app_handle.try_state::<AppMenuStates<tauri::Wry>>() {
+        let mut guard = menu_state.0.lock().unwrap_or_else(|e| e.into_inner());
+        if guard.locale != new_locale {
+            guard.locale = new_locale;
+            apply_tray_menu_locale(&guard);
+        }
+    }
 
     // Manage autostart status
     if let Err(e) = manage_autostart(&app_handle, config.system_startup_auto_start) {
@@ -678,7 +754,7 @@ async fn update_config(
         eprintln!("Failed to set window always on top : {e:#}");
     }
 
-    Ok(state_guard.pomodoro.to_unborrowed())
+    Ok(snapshot)
 }
 
 fn load_theme(path: &Path) -> anyhow::Result<Theme> {
@@ -794,10 +870,11 @@ fn minimize_window<R: tauri::Runtime>(
     app: tauri::AppHandle<R>,
     app_menu: tauri::State<'_, AppMenuStates<R>>,
 ) -> CommandResult<()> {
-    let guard = app_menu.0.lock().unwrap_or_else(|e| e.into_inner());
+    let mut guard = app_menu.0.lock().unwrap_or_else(|e| e.into_inner());
     if let Some(window) = app.get_webview_window("main") {
         window.minimize()?;
-        guard.toggle_visibility_menu.set_text("Show")?;
+        guard.is_visible = false;
+        apply_tray_menu_locale(&guard);
     }
     Ok(())
 }
@@ -807,13 +884,14 @@ fn hide_window<R: tauri::Runtime>(
     app: tauri::AppHandle<R>,
     app_menu: tauri::State<'_, AppMenuStates<R>>,
 ) -> CommandResult<()> {
-    let guard = app_menu.0.lock().unwrap_or_else(|e| e.into_inner());
+    let mut guard = app_menu.0.lock().unwrap_or_else(|e| e.into_inner());
     if let Some(window) = app.get_webview_window("main") {
         #[cfg(target_os = "macos")]
         app.hide()?;
         #[cfg(not(target_os = "macos"))]
         window.hide()?;
-        guard.toggle_visibility_menu.set_text("Show")?;
+        guard.is_visible = false;
+        apply_tray_menu_locale(&guard);
     }
     Ok(())
 }
@@ -931,7 +1009,10 @@ async fn get_stats_view(
 ) -> CommandResult<stats::StatsPayload> {
     let app_state_guard = state.0.lock().await;
     let parsed = stats::StatsPeriod::from_str_lossy(&period);
-    Ok(app_state_guard.stats.build_payload(parsed, offset, now_ts()))
+    let locale = stats::Locale::from_str_lossy(&app_state_guard.config.language);
+    Ok(app_state_guard
+        .stats
+        .build_payload(parsed, offset, now_ts(), locale))
 }
 
 #[tauri::command]
@@ -944,7 +1025,10 @@ async fn update_stats_config(
     let mut app_state_guard = state.0.lock().await;
     app_state_guard.stats.update_config(stats_config)?;
     let parsed = stats::StatsPeriod::from_str_lossy(&period);
-    Ok(app_state_guard.stats.build_payload(parsed, offset, now_ts()))
+    let locale = stats::Locale::from_str_lossy(&app_state_guard.config.language);
+    Ok(app_state_guard
+        .stats
+        .build_payload(parsed, offset, now_ts(), locale))
 }
 
 #[tauri::command]
@@ -959,11 +1043,19 @@ async fn add_manual_adjustment(
 ) -> CommandResult<stats::StatsPayload> {
     let mut app_state_guard = state.0.lock().await;
     let now = now_ts();
-    app_state_guard
-        .stats
-        .add_manual_adjustment(now, &study_day, delta_net_secs, apply_to_gross, &label)?;
+    let locale = stats::Locale::from_str_lossy(&app_state_guard.config.language);
+    app_state_guard.stats.add_manual_adjustment(
+        now,
+        &study_day,
+        delta_net_secs,
+        apply_to_gross,
+        &label,
+        locale,
+    )?;
     let parsed = stats::StatsPeriod::from_str_lossy(&period);
-    Ok(app_state_guard.stats.build_payload(parsed, offset, now))
+    Ok(app_state_guard
+        .stats
+        .build_payload(parsed, offset, now, locale))
 }
 
 #[tauri::command]
@@ -976,7 +1068,10 @@ async fn delete_stats_entry(
     let mut app_state_guard = state.0.lock().await;
     app_state_guard.stats.delete_entry(&entry_id)?;
     let parsed = stats::StatsPeriod::from_str_lossy(&period);
-    Ok(app_state_guard.stats.build_payload(parsed, offset, now_ts()))
+    let locale = stats::Locale::from_str_lossy(&app_state_guard.config.language);
+    Ok(app_state_guard
+        .stats
+        .build_payload(parsed, offset, now_ts(), locale))
 }
 
 #[tauri::command]
@@ -1017,9 +1112,12 @@ async fn import_stats(
     let path = PathBuf::from(&file_path);
     let count = app_state_guard.stats.import_json(&path, merge)?;
     let parsed = stats::StatsPeriod::from_str_lossy(&period);
+    let locale = stats::Locale::from_str_lossy(&app_state_guard.config.language);
     Ok((
         count,
-        app_state_guard.stats.build_payload(parsed, offset, now_ts()),
+        app_state_guard
+            .stats
+            .build_payload(parsed, offset, now_ts(), locale),
     ))
 }
 

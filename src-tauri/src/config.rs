@@ -22,6 +22,8 @@ pub struct Config {
     pub focus_audio: Option<String>,
     #[serde(alias = "pomodoro_duration")]
     pub focus_duration: u16,
+    #[serde(default = "default_language")]
+    pub language: String,
     /// Last app version for which the user opened the release news.
     #[serde(default)]
     pub last_seen_version: Option<String>,
@@ -48,13 +50,16 @@ pub struct Config {
 }
 
 fn default_focus_label() -> String {
-    "Focus".to_string()
+    "Foco".to_string()
+}
+fn default_language() -> String {
+    "pt-BR".to_string()
 }
 fn default_long_break_label() -> String {
-    "Long break".to_string()
+    "Pausa longa".to_string()
 }
 fn default_short_break_label() -> String {
-    "Short break".to_string()
+    "Pausa curta".to_string()
 }
 fn default_theme() -> String {
     "pomodorolm".to_string()
@@ -112,6 +117,7 @@ impl Default for Config {
             desktop_notifications: true,
             focus_audio: None,
             focus_duration: 25 * 60,
+            language: default_language(),
             last_seen_version: None,
             long_break_audio: None,
             long_break_duration: 20 * 60,
@@ -154,6 +160,7 @@ mod tests {
         let config = Config::get_or_create_from_disk(dir.path(), None).unwrap();
 
         assert_eq!(config.focus_duration, Config::default().focus_duration);
+        assert_eq!(config.language, "pt-BR");
         assert!(Config::get_config_file_path(dir.path(), None).exists());
     }
 
@@ -184,5 +191,37 @@ mod tests {
         let reloaded = Config::get_or_create_from_disk(dir.path(), None).unwrap();
 
         assert_eq!(reloaded.last_seen_version.as_deref(), Some("1.0.0"));
+    }
+
+    #[test]
+    fn config_without_language_defaults_to_pt_br() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = Config::get_config_file_path(dir.path(), None);
+        let old_toml = toml::to_string(&Config::default())
+            .unwrap()
+            .lines()
+            .filter(|line| !line.starts_with("language ="))
+            .collect::<Vec<_>>()
+            .join("\n");
+        std::fs::write(&path, old_toml).unwrap();
+
+        let reloaded = Config::get_or_create_from_disk(dir.path(), None).unwrap();
+
+        assert_eq!(reloaded.language, "pt-BR");
+    }
+
+    #[test]
+    fn custom_language_is_saved_and_reloaded() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = Config::get_config_file_path(dir.path(), None);
+        let config = Config {
+            language: "en".to_string(),
+            ..Config::default()
+        };
+        std::fs::write(&path, toml::to_string(&config).unwrap()).unwrap();
+
+        let reloaded = Config::get_or_create_from_disk(dir.path(), None).unwrap();
+
+        assert_eq!(reloaded.language, "en");
     }
 }
