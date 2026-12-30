@@ -21,6 +21,7 @@ import Json.Encode as Encode
 import Pomodoro
 import SessionStatus exposing (SessionStatus(..))
 import SessionType exposing (SessionType(..))
+import Stats
 import Themes exposing (Theme)
 import Types exposing (CurrentState)
 
@@ -293,12 +294,18 @@ type ExternalMessage
     | InitDataMsg InitData
     | RustStateMsg Pomodoro.State
     | SoundFilePath SessionType String
+    | StatsNoticeMsg String
+    | StatsPayloadMsg Stats.StatsPayload (Maybe String)
 
 
 externalMessageDecoder : Decode.Decoder ExternalMessage
 externalMessageDecoder =
     Decode.oneOf
         [ Decode.field "error" Decode.string |> Decode.map ErrorMsg
+        , Decode.map2 StatsPayloadMsg
+            (Decode.field "stats_payload" Stats.payloadDecoder)
+            (Decode.maybe (Decode.field "stats_notice" Decode.string))
+        , Decode.field "stats_notice" Decode.string |> Decode.map StatsNoticeMsg
         , rustStateDecoder |> Decode.map RustStateMsg
         , initDataDecoder |> Decode.map InitDataMsg
         , Decode.map2 SoundFilePath (Decode.field "session_type" sessionTypeDecoder) (Decode.field "file_path" Decode.string)

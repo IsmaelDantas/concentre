@@ -24,6 +24,7 @@ type SettingTab
     = AboutTab
     | SettingsTab
     | SoundsTab
+    | StatsTab
     | TextTab
     | ThemeTab
     | TimerTab

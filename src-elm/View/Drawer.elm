@@ -6,10 +6,12 @@ import Html exposing (Html, a, div, h2, input, option, p, section, select, span,
 import Html.Attributes exposing (class, href, id, selected, style, target, title, type_, value)
 import Html.Events exposing (onBlur, onClick, onInput)
 import SessionType exposing (SessionType(..))
+import Stats exposing (StatsUiState)
 import Svg exposing (path, svg)
 import Svg.Attributes as SvgAttr
 import Themes exposing (Theme)
 import Types exposing (Setting(..), SettingTab(..), SettingType(..))
+import View.Stats
 
 
 type alias EventHandlers msg =
@@ -19,6 +21,7 @@ type alias EventHandlers msg =
     , onSettingUpdate : SettingType -> msg
     , onSettingsReset : msg
     , onThemeChange : Theme -> msg
+    , statsHandlers : View.Stats.EventHandlers msg
     }
 
 
@@ -29,6 +32,7 @@ view :
             | appVersion : String
             , config : Config
             , settingTab : SettingTab
+            , statsUi : StatsUiState
             , theme : Theme
             , themes : List Theme
         }
@@ -46,6 +50,9 @@ view eventHandlers model =
 
             SoundsTab ->
                 soundsSettingView eventHandlers model.config
+
+            StatsTab ->
+                View.Stats.view eventHandlers.statsHandlers model.statsUi
 
             TextTab ->
                 textSettingView eventHandlers model.config
@@ -98,6 +105,38 @@ view eventHandlers model =
                                     ]
                                     []
                                 ]
+                            ]
+                        ]
+                    ]
+                ]
+            , div
+                [ title "Study Stats"
+                , class "drawer-menu-wrapper"
+                , class
+                    (if model.settingTab == StatsTab then
+                        "is-active"
+
+                     else
+                        ""
+                    )
+                , onClick <| eventHandlers.onChangeSettingTab StatsTab
+                ]
+                [ div
+                    [ class "drawer-menu-button"
+                    ]
+                    [ div
+                        [ class "icon-wrapper"
+                        ]
+                        [ svg
+                            [ SvgAttr.viewBox "0 0 20 20"
+                            , SvgAttr.class "icon icon--drawer"
+                            , SvgAttr.id "stats-icon"
+                            ]
+                            [ path
+                                [ SvgAttr.fill "var(--color-background-lightest)"
+                                , SvgAttr.d "M2 12h3v6H2v-6zm6-6h3v12H8V6zm6-4h3v16h-3V2z"
+                                ]
+                                []
                             ]
                         ]
                     ]

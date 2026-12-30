@@ -23,6 +23,7 @@ import Pomodoro
 import Seconds exposing (Seconds)
 import SessionStatus exposing (SessionStatus(..))
 import SessionType exposing (SessionType(..))
+import Stats
 import Themes exposing (Theme)
 import TimeHelper exposing (getCurrentMaxTime)
 import Types exposing (CurrentState, ResetType(..), Setting(..), SettingTab(..), SettingType(..))
@@ -53,6 +54,7 @@ type alias Model =
     , pomodoroState : Maybe Pomodoro.State
     , settingTab : SettingTab
     , shortBreakLabel : String
+    , statsUi : Stats.StatsUiState
     , strokeDasharray : Float
     , theme : Theme
     , themes : List Theme
@@ -134,6 +136,7 @@ init flags =
       , pomodoroState = Nothing
       , settingTab = TimerTab
       , shortBreakLabel = "Short break"
+      , statsUi = Stats.defaultUiState
       , strokeDasharray = 691.3321533203125
       , theme = theme
       , themes = []
@@ -161,6 +164,20 @@ type Msg
     | ResetSettings
     | SetVolumeBarVisibility Bool
     | SkipCurrentRound
+    | StatsChangeOffset Int
+    | StatsChangePeriod Stats.StatsPeriod
+    | StatsDeleteEntry String
+    | StatsDismissNotice
+    | StatsExport String
+    | StatsImport
+    | StatsJumpToDayOffset Int
+    | StatsSubmitAdjustment String Int
+    | StatsToggleAdjustApplyToGross
+    | StatsToggleAdjustOpen
+    | StatsToggleSettingsOpen
+    | StatsUpdateAdjustLabel String
+    | StatsUpdateAdjustMinutes String
+    | StatsUpdateConfig Stats.StatsConfig
     | ToggleDrawer
     | ToggleMute Bool
     | TogglePlayStatus
@@ -183,7 +200,15 @@ update msg ({ config } as model) =
             )
 
         ChangeSettingTab settingTab ->
-            ( { model | settingTab = settingTab }, Cmd.none )
+            let
+                cmd =
+                    if settingTab == StatsTab then
+                        fetchStatsCmd model.statsUi
+
+                    else
+                        Cmd.none
+            in
+            ( { model | settingTab = settingTab }, cmd )
 
         ChangeTheme theme ->
             changeTheme theme model
@@ -239,6 +264,36 @@ update msg ({ config } as model) =
                     in
                     ( { model | config = newConfig }
                     , cmd
+                    )
+
+                Ok (StatsNoticeMsg noticeText) ->
+                    let
+                        ui =
+                            model.statsUi
+                    in
+                    ( { model | statsUi = { ui | notice = Just noticeText } }
+                    , Cmd.none
+                    )
+
+                Ok (StatsPayloadMsg payload maybeNotice) ->
+                    let
+                        ui =
+                            model.statsUi
+                    in
+                    ( { model
+                        | statsUi =
+                            { ui
+                                | notice =
+                                    case maybeNotice of
+                                        Just textMsg ->
+                                            Just textMsg
+
+                                        Nothing ->
+                                            ui.notice
+                                , payload = Just payload
+                            }
+                      }
+                    , Cmd.none
                     )
 
         Reset resetType ->
@@ -316,8 +371,168 @@ update msg ({ config } as model) =
             , sendMessageFromElm (elmMessageEncoder { name = "skip", value = Nothing })
             )
 
+        StatsChangeOffset newOffset ->
+            let
+                ui =
+                    model.statsUi
+
+                updatedUi =
+                    { ui | offset = min 0 newOffset }
+            in
+            ( { model | statsUi = updatedUi }
+            , fetchStatsCmd updatedUi
+            )
+
+        StatsChangePeriod newPeriod ->
+            let
+                ui =
+                    model.statsUi
+
+                updatedUi =
+                    { ui | offset = 0, period = newPeriod }
+            in
+            ( { model | statsUi = updatedUi }
+            , fetchStatsCmd updatedUi
+            )
+
+        StatsDeleteEntry entryId ->
+            let
+                ui =
+                    model.statsUi
+            in
+            ( model
+            , sendMessageFromElm
+                (elmMessageBuilder "delete_stats_entry"
+                    { entryId = entryId, offset = ui.offset, period = ui.period }
+                    Stats.deleteEntryEncoder
+                )
+            )
+
+        StatsDismissNotice ->
+            let
+                ui =
+                    model.statsUi
+            in
+            ( { model | statsUi = { ui | notice = Nothing } }
+            , Cmd.none
+            )
+
+        StatsExport format ->
+            ( model
+            , sendMessageFromElm
+                (elmMessageBuilder "export_stats" format Stats.exportStatsEncoder)
+            )
+
+        StatsImport ->
+            let
+                ui =
+                    model.statsUi
+            in
+            ( model
+            , sendMessageFromElm
+                (elmMessageBuilder "import_stats"
+                    { merge = True, offset = ui.offset, period = ui.period }
+                    Stats.importStatsEncoder
+                )
+            )
+
+        StatsJumpToDayOffset dayOffset ->
+            let
+                ui =
+                    model.statsUi
+
+                updatedUi =
+                    { ui | offset = min 0 dayOffset, period = Stats.Daily }
+            in
+            ( { model | statsUi = updatedUi }
+            , fetchStatsCmd updatedUi
+            )
+
+        StatsSubmitAdjustment studyDay deltaNetSecs ->
+            let
+                ui =
+                    model.statsUi
+
+                updatedUi =
+                    { ui | adjustLabelInput = "", adjustOpen = False }
+            in
+            ( { model | statsUi = updatedUi }
+            , sendMessageFromElm
+                (elmMessageBuilder "add_manual_adjustment"
+                    { applyToGross = ui.adjustApplyToGross
+                    , deltaNetSecs = deltaNetSecs
+                    , label = ui.adjustLabelInput
+                    , offset = ui.offset
+                    , period = ui.period
+                    , studyDay = studyDay
+                    }
+                    Stats.manualAdjustmentEncoder
+                )
+            )
+
+        StatsToggleAdjustApplyToGross ->
+            let
+                ui =
+                    model.statsUi
+            in
+            ( { model | statsUi = { ui | adjustApplyToGross = not ui.adjustApplyToGross } }
+            , Cmd.none
+            )
+
+        StatsToggleAdjustOpen ->
+            let
+                ui =
+                    model.statsUi
+            in
+            ( { model | statsUi = { ui | adjustOpen = not ui.adjustOpen } }
+            , Cmd.none
+            )
+
+        StatsToggleSettingsOpen ->
+            let
+                ui =
+                    model.statsUi
+            in
+            ( { model | statsUi = { ui | settingsOpen = not ui.settingsOpen } }
+            , Cmd.none
+            )
+
+        StatsUpdateAdjustLabel value ->
+            let
+                ui =
+                    model.statsUi
+            in
+            ( { model | statsUi = { ui | adjustLabelInput = value } }
+            , Cmd.none
+            )
+
+        StatsUpdateAdjustMinutes value ->
+            let
+                ui =
+                    model.statsUi
+            in
+            ( { model | statsUi = { ui | adjustMinutesInput = value } }
+            , Cmd.none
+            )
+
+        StatsUpdateConfig newStatsConfig ->
+            let
+                ui =
+                    model.statsUi
+            in
+            ( model
+            , sendMessageFromElm
+                (elmMessageBuilder "update_stats_config"
+                    { config = newStatsConfig, offset = ui.offset, period = ui.period }
+                    Stats.updateStatsConfigEncoder
+                )
+            )
+
         ToggleDrawer ->
             let
+                opening =
+                    not model.drawerOpen
+
                 newConfig =
                     { config
                         | focusDuration =
@@ -345,12 +560,19 @@ update msg ({ config } as model) =
                             else
                                 model.config.shortBreakDuration
                     }
+
+                cmd =
+                    if opening && model.settingTab == StatsTab then
+                        fetchStatsCmd model.statsUi
+
+                    else
+                        Cmd.none
             in
             ( { model
                 | config = newConfig
-                , drawerOpen = not model.drawerOpen
+                , drawerOpen = opening
               }
-            , Cmd.none
+            , cmd
             )
 
         ToggleMute muted ->
@@ -376,17 +598,17 @@ update msg ({ config } as model) =
             togglePlayStatus model
 
         UpdateLabel sessionType label ->
-            ( case sessionType of
+            case sessionType of
                 Focus ->
-                    { model | focusLabel = label }
+                    ( { model | focusLabel = label }
+                    , sendMessageFromElm (elmMessageEncoder { name = "set_session_label", value = Just label })
+                    )
 
                 LongBreak ->
-                    { model | longBreakLabel = label }
+                    ( { model | longBreakLabel = label }, Cmd.none )
 
                 ShortBreak ->
-                    { model | shortBreakLabel = label }
-            , Cmd.none
-            )
+                    ( { model | shortBreakLabel = label }, Cmd.none )
 
         UpdateSetting settingType ->
             let
@@ -700,15 +922,57 @@ processExternalRustMessage pomodoroState model =
                             []
                     )
                 |> Maybe.withDefault []
+        ui =
+            model.statsUi
+
+        shouldPollStats =
+            model.drawerOpen
+                && model.settingTab
+                == StatsTab
+                && (pomodoroState.currentSession.status == Running || pomodoroState.currentSession.status == Paused)
+
+        nextTickCounter =
+            if shouldPollStats then
+                ui.tickCounter + 1
+
+            else
+                0
+
+        updatedStatsUi =
+            { ui
+                | tickCounter =
+                    if nextTickCounter >= 5 then
+                        0
+
+                    else
+                        nextTickCounter
+            }
+
+        statsPollCmd =
+            if shouldPollStats && nextTickCounter >= 5 then
+                [ fetchStatsCmd updatedStatsUi ]
+
+            else
+                []
     in
     ( { model
         | currentColor = currentColor
         , currentState = currentState
         , pomodoroState = Just pomodoroState
+        , statsUi = updatedStatsUi
       }
     , Cmd.batch
-        (sendMessageFromElm (elmMessageBuilder "update_current_state" currentState currentStateEncoder) :: cmds)
+        (sendMessageFromElm (elmMessageBuilder "update_current_state" currentState currentStateEncoder) :: (statsPollCmd ++ cmds))
     )
+
+
+fetchStatsCmd : Stats.StatsUiState -> Cmd Msg
+fetchStatsCmd ui =
+    sendMessageFromElm
+        (elmMessageBuilder "get_stats_view"
+            { offset = ui.offset, period = ui.period }
+            Stats.getStatsViewEncoder
+        )
 
 
 processExternalSoundFilePathMessage : SessionType -> String -> Config -> ( Config, Cmd msg )
@@ -850,6 +1114,22 @@ view model =
                 , onSettingUpdate = UpdateSetting
                 , onSettingsReset = ResetSettings
                 , onThemeChange = ChangeTheme
+                , statsHandlers =
+                    { onChangeOffset = StatsChangeOffset
+                    , onChangePeriod = StatsChangePeriod
+                    , onDeleteEntry = StatsDeleteEntry
+                    , onDismissNotice = StatsDismissNotice
+                    , onExport = StatsExport
+                    , onImport = StatsImport
+                    , onJumpToDayOffset = StatsJumpToDayOffset
+                    , onSubmitAdjustment = StatsSubmitAdjustment
+                    , onToggleAdjustApplyToGross = StatsToggleAdjustApplyToGross
+                    , onToggleAdjustOpen = StatsToggleAdjustOpen
+                    , onToggleSettingsOpen = StatsToggleSettingsOpen
+                    , onUpdateAdjustLabel = StatsUpdateAdjustLabel
+                    , onUpdateAdjustMinutes = StatsUpdateAdjustMinutes
+                    , onUpdateStatsConfig = StatsUpdateConfig
+                    }
                 }
                 model
 
