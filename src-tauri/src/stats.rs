@@ -335,7 +335,7 @@ impl StatsRuntime {
             Err(_) => StatsStore::default(),
         };
 
-        let mut runtime = Self {
+        let runtime = Self {
             store,
             file_path,
             active: None,

@@ -6,7 +6,7 @@ import { invoke, type InvokeArgs } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 
 import { attachConsole } from "@tauri-apps/plugin-log";
-import { open } from "@tauri-apps/plugin-dialog";
+import { open, save } from "@tauri-apps/plugin-dialog";
 import { getVersion } from "@tauri-apps/api/app";
 
 // Display logs in the webview inspector
@@ -31,7 +31,7 @@ type SoundMessage = {
 
 type Message = {
   name: string;
-  value: string | SoundMessage | ElmState;
+  value: unknown;
 };
 
 type Notification = {
@@ -209,6 +209,165 @@ app.ports.sendMessageFromElm.subscribe(async function (message: Message) {
       });
       if (newState !== undefined) {
         app.ports.sendMessageToElm.send(newState);
+      }
+      break;
+    }
+
+    case "get_stats_view": {
+      const args = message.value as { period: string; offset: number };
+      const payload = await safeInvoke("get_stats_view", args);
+      if (payload !== undefined) {
+        app.ports.sendMessageToElm.send({ stats_payload: payload });
+      }
+      break;
+    }
+
+    case "update_stats_config": {
+      const args = message.value as {
+        stats_config: unknown;
+        period: string;
+        offset: number;
+      };
+      const payload = await safeInvoke("update_stats_config", {
+        statsConfig: args.stats_config,
+        period: args.period,
+        offset: args.offset,
+      });
+      if (payload !== undefined) {
+        app.ports.sendMessageToElm.send({
+          stats_payload: payload,
+          stats_notice: "Stats settings saved",
+        });
+      }
+      break;
+    }
+
+    case "add_manual_adjustment": {
+      const args = message.value as {
+        study_day: string;
+        delta_net_secs: number;
+        apply_to_gross: boolean;
+        label: string;
+        period: string;
+        offset: number;
+      };
+      const payload = await safeInvoke("add_manual_adjustment", {
+        studyDay: args.study_day,
+        deltaNetSecs: args.delta_net_secs,
+        applyToGross: args.apply_to_gross,
+        label: args.label,
+        period: args.period,
+        offset: args.offset,
+      });
+      if (payload !== undefined) {
+        app.ports.sendMessageToElm.send({
+          stats_payload: payload,
+          stats_notice: "Manual adjustment saved",
+        });
+      }
+      break;
+    }
+
+    case "delete_stats_entry": {
+      const args = message.value as {
+        entry_id: string;
+        period: string;
+        offset: number;
+      };
+      const payload = await safeInvoke("delete_stats_entry", {
+        entryId: args.entry_id,
+        period: args.period,
+        offset: args.offset,
+      });
+      if (payload !== undefined) {
+        app.ports.sendMessageToElm.send({
+          stats_payload: payload,
+          stats_notice: "Entry removed",
+        });
+      }
+      break;
+    }
+
+    case "set_session_label": {
+      const label = typeof message.value === "string" ? message.value : "";
+      safeInvoke("set_session_label", { label });
+      break;
+    }
+
+    case "export_stats": {
+      const args = message.value as { format: string };
+      const ext = args.format === "csv" ? "csv" : "json";
+      let filePath: string | null = null;
+      try {
+        filePath = await save({
+          defaultPath: `concentre-stats.${ext}`,
+          filters: [
+            {
+              name: ext.toUpperCase(),
+              extensions: [ext],
+            },
+          ],
+        });
+      } catch (err) {
+        app.ports.sendMessageToElm.send({
+          error: `export_stats: ${String(err)}`,
+        });
+        break;
+      }
+      if (filePath === null) {
+        break;
+      }
+      const res = await safeInvoke("export_stats", {
+        format: ext,
+        filePath,
+      });
+      if (res !== undefined) {
+        app.ports.sendMessageToElm.send({
+          stats_notice: `Exported ${ext.toUpperCase()} backup`,
+        });
+      }
+      break;
+    }
+
+    case "import_stats": {
+      const args = message.value as {
+        period: string;
+        offset: number;
+        merge: boolean;
+      };
+      let file: string | null = null;
+      try {
+        file = await open({
+          multiple: false,
+          directory: false,
+          filters: [
+            {
+              name: "JSON backup",
+              extensions: ["json"],
+            },
+          ],
+        });
+      } catch (err) {
+        app.ports.sendMessageToElm.send({
+          error: `import_stats: ${String(err)}`,
+        });
+        break;
+      }
+      if (file === null) {
+        break;
+      }
+      const res = await safeInvoke<[number, unknown]>("import_stats", {
+        filePath: file,
+        merge: args.merge,
+        period: args.period,
+        offset: args.offset,
+      });
+      if (res !== undefined) {
+        const [count, payload] = res;
+        app.ports.sendMessageToElm.send({
+          stats_payload: payload,
+          stats_notice: `Imported ${count} ${count === 1 ? "entry" : "entries"}`,
+        });
       }
       break;
     }

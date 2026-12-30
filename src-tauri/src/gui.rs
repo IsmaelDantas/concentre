@@ -9,6 +9,8 @@ use crate::error::CommandResult;
 use crate::icon;
 use crate::pomodoro;
 use crate::sound;
+use crate::stats;
+use chrono::Utc;
 use pomodoro::{Pomodoro, SessionStatus, SessionType};
 use serde::{Deserialize, Serialize};
 use std::fs;
@@ -40,11 +42,29 @@ const TRAY_ICON_FILL_STEPS: f32 = 200.0;
 /// Last icon drawn in the tray, to avoid redrawing the same one every second.
 struct TrayIconCache(std::sync::Mutex<Option<icon::AppIcon>>);
 
-#[derive(Debug, Serialize, Deserialize, Clone)]
 struct App {
     config: Config,
     config_dir_name: String,
     pomodoro: pomodoro::Pomodoro,
+    stats: stats::StatsRuntime,
+    current_focus_label: String,
+}
+
+fn now_ts() -> i64 {
+    Utc::now().timestamp()
+}
+
+fn format_goal_duration(secs: u64) -> String {
+    let total_mins = secs / 60;
+    let h = total_mins / 60;
+    let m = total_mins % 60;
+    if h > 0 && m > 0 {
+        format!("{h}h {m}m")
+    } else if h > 0 {
+        format!("{h}h")
+    } else {
+        format!("{m}m")
+    }
 }
 
 struct MenuStates<R: Runtime> {
@@ -290,7 +310,14 @@ pub fn run_app<R: Runtime>(config_dir_name: &str, _builder: tauri::Builder<R>) {
                 })
                 .on_menu_event(move |app, event| match event.id().as_ref() {
                     "quit" => {
-                        app.exit(0);
+                        let app_clone = app.clone();
+                        tauri::async_runtime::spawn(async move {
+                            let state: tauri::State<AppState> = app_clone.state();
+                            let mut state_guard = state.0.lock().await;
+                            state_guard.stats.on_interrupt(now_ts());
+                            drop(state_guard);
+                            app_clone.exit(0);
+                        });
                     }
                     "toggle_play" => {
                         if let Some(window) = app.get_webview_window("main") {
@@ -313,6 +340,9 @@ pub fn run_app<R: Runtime>(config_dir_name: &str, _builder: tauri::Builder<R>) {
             }
 
             let config = read_config_from_disk(&config_dir_name_owned, app.path())?;
+            let config_dir = get_config_dir(&config_dir_name_owned, app.path())?;
+            let stats = stats::StatsRuntime::load_or_create(&config_dir);
+            let current_focus_label = config.default_focus_label.clone();
 
             if let Some(window) = app.get_webview_window("main") {
                 if config.start_minimized {
@@ -332,6 +362,8 @@ pub fn run_app<R: Runtime>(config_dir_name: &str, _builder: tauri::Builder<R>) {
                 config: config.clone(),
                 config_dir_name: config_dir_name_owned,
                 pomodoro,
+                stats,
+                current_focus_label,
             }))));
 
             app.manage(AppMenuStates(std::sync::Mutex::new(MenuStates {
@@ -361,16 +393,23 @@ pub fn run_app<R: Runtime>(config_dir_name: &str, _builder: tauri::Builder<R>) {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            add_manual_adjustment,
             change_icon,
             close_window,
+            delete_stats_entry,
+            export_stats,
+            get_stats_view,
             handle_external_message,
             hide_window,
+            import_stats,
             load_init_data,
             minimize_window,
             notify,
             play_sound_command,
+            set_session_label,
             update_config,
             update_session_status,
+            update_stats_config,
             quit
         ])
         .run(tauri::generate_context!())
@@ -489,9 +528,38 @@ async fn tick(app_handle: AppHandle, tick_player: sound::TickPlayer) {
             tick_player.play(volume);
         }
 
-        state_guard.pomodoro = pomodoro::tick(&state_guard.pomodoro);
+        let prev_pomodoro = state_guard.pomodoro.clone();
+        state_guard.pomodoro = pomodoro::tick(&prev_pomodoro);
 
-        let _ = window.emit("external-message", state_guard.pomodoro.to_unborrowed());
+        let app = &mut *state_guard;
+        let goal_notice = app.stats.on_tick(
+            now_ts(),
+            &prev_pomodoro,
+            &app.pomodoro,
+            &app.current_focus_label,
+        );
+        let notify_enabled = state_guard.config.desktop_notifications;
+        let payload = state_guard.pomodoro.to_unborrowed();
+        drop(state_guard);
+
+        let _ = window.emit("external-message", payload);
+
+        if let Some(notice) = goal_notice
+            && notify_enabled
+            && app_handle.notification().permission_state().ok() == Some(PermissionState::Granted)
+        {
+            let body = format!(
+                "You reached {} of net focus today (goal: {}).",
+                format_goal_duration(notice.net_secs),
+                format_goal_duration(notice.daily_goal_secs)
+            );
+            let _ = app_handle
+                .notification()
+                .builder()
+                .title("Daily Focus Goal Reached")
+                .body(body)
+                .show();
+        }
     }
 }
 
@@ -592,14 +660,12 @@ async fn update_config(
         .await
         .with_context(|| format!("writing {}", config_file_pathbuf.display()))?;
 
-    *state_guard = App {
-        config: config.clone(),
-        config_dir_name: state_guard.config_dir_name.clone(),
-        pomodoro: pomodoro::Pomodoro {
-            config: pomodoro_config(&config),
-            ..state_guard.pomodoro.clone()
-        },
-    };
+    let old_default_focus_label = state_guard.config.default_focus_label.clone();
+    state_guard.config = config.clone();
+    state_guard.pomodoro.config = pomodoro_config(&config);
+    if state_guard.current_focus_label == old_default_focus_label {
+        state_guard.current_focus_label = config.default_focus_label.clone();
+    }
 
     // Manage autostart status
     if let Err(e) = manage_autostart(&app_handle, config.system_startup_auto_start) {
@@ -695,6 +761,10 @@ async fn play_sound_command(
                     );
                 }
                 if play_sound_message.quit_after_play {
+                    let state: tauri::State<AppState> = app_handle.state();
+                    let mut state_guard = state.0.blocking_lock();
+                    state_guard.stats.on_interrupt(now_ts());
+                    drop(state_guard);
                     app_handle.exit(0);
                 }
             });
@@ -708,7 +778,13 @@ async fn play_sound_command(
     Ok(())
 }
 #[tauri::command]
-async fn quit(app_handle: tauri::AppHandle) -> CommandResult<()> {
+async fn quit(
+    app_handle: tauri::AppHandle,
+    state: tauri::State<'_, AppState>,
+) -> CommandResult<()> {
+    let mut state_guard = state.0.lock().await;
+    state_guard.stats.on_interrupt(now_ts());
+    drop(state_guard);
     app_handle.exit(0);
     Ok(())
 }
@@ -743,7 +819,14 @@ fn hide_window<R: tauri::Runtime>(
 }
 
 #[tauri::command]
-async fn close_window(app_handle: tauri::AppHandle) -> CommandResult<()> {
+async fn close_window(
+    app_handle: tauri::AppHandle,
+    state: tauri::State<'_, AppState>,
+) -> CommandResult<()> {
+    {
+        let mut state_guard = state.0.lock().await;
+        state_guard.stats.on_interrupt(now_ts());
+    }
     let window = app_handle
         .get_webview_window("main")
         .context("window not found")?;
@@ -793,26 +876,43 @@ async fn handle_external_message<R: tauri::Runtime>(
     name: String,
 ) -> CommandResult<pomodoro::PomodoroUnborrowed> {
     let mut app_state_guard = state.0.lock().await;
+    let now = now_ts();
 
     match name.as_str() {
         "pause" => {
             app_state_guard.pomodoro = pomodoro::pause(&app_state_guard.pomodoro);
+            app_state_guard.stats.on_pause(now);
         }
         "play" => {
             app_state_guard.pomodoro = pomodoro::play(&app_state_guard.pomodoro);
+            let session_type = app_state_guard.pomodoro.current_session.session_type;
+            let label = app_state_guard.current_focus_label.clone();
+            app_state_guard.stats.on_play(now, session_type, &label);
         }
         "quit" => {
+            app_state_guard.stats.on_interrupt(now);
+            let snapshot = app_state_guard.pomodoro.to_unborrowed();
+            drop(app_state_guard);
             app.exit(0);
+            return Ok(snapshot);
         }
         "reset_round" => {
+            app_state_guard.stats.on_interrupt(now);
             app_state_guard.pomodoro = pomodoro::reset_round(&app_state_guard.pomodoro);
         }
         "reset_session" => {
+            app_state_guard.stats.on_interrupt(now);
             app_state_guard.pomodoro = pomodoro::reset_session(&app_state_guard.pomodoro);
         }
 
         "skip" => {
+            app_state_guard.stats.on_interrupt(now);
             app_state_guard.pomodoro = pomodoro::next(&app_state_guard.pomodoro);
+            if app_state_guard.pomodoro.current_session.status == SessionStatus::Running {
+                let session_type = app_state_guard.pomodoro.current_session.session_type;
+                let label = app_state_guard.current_focus_label.clone();
+                app_state_guard.stats.on_play(now, session_type, &label);
+            }
         }
         message => return Err(anyhow::anyhow!("unknown message `{message}`").into()),
     }
@@ -821,6 +921,106 @@ async fn handle_external_message<R: tauri::Runtime>(
     // with async commands
     // https://v2.tauri.app/develop/calling-rust/#async-commands
     Ok(app_state_guard.pomodoro.to_unborrowed())
+}
+
+#[tauri::command]
+async fn get_stats_view(
+    state: tauri::State<'_, AppState>,
+    period: String,
+    offset: i32,
+) -> CommandResult<stats::StatsPayload> {
+    let app_state_guard = state.0.lock().await;
+    let parsed = stats::StatsPeriod::from_str_lossy(&period);
+    Ok(app_state_guard.stats.build_payload(parsed, offset, now_ts()))
+}
+
+#[tauri::command]
+async fn update_stats_config(
+    state: tauri::State<'_, AppState>,
+    stats_config: stats::StatsConfig,
+    period: String,
+    offset: i32,
+) -> CommandResult<stats::StatsPayload> {
+    let mut app_state_guard = state.0.lock().await;
+    app_state_guard.stats.update_config(stats_config)?;
+    let parsed = stats::StatsPeriod::from_str_lossy(&period);
+    Ok(app_state_guard.stats.build_payload(parsed, offset, now_ts()))
+}
+
+#[tauri::command]
+async fn add_manual_adjustment(
+    state: tauri::State<'_, AppState>,
+    study_day: String,
+    delta_net_secs: i64,
+    apply_to_gross: bool,
+    label: String,
+    period: String,
+    offset: i32,
+) -> CommandResult<stats::StatsPayload> {
+    let mut app_state_guard = state.0.lock().await;
+    let now = now_ts();
+    app_state_guard
+        .stats
+        .add_manual_adjustment(now, &study_day, delta_net_secs, apply_to_gross, &label)?;
+    let parsed = stats::StatsPeriod::from_str_lossy(&period);
+    Ok(app_state_guard.stats.build_payload(parsed, offset, now))
+}
+
+#[tauri::command]
+async fn delete_stats_entry(
+    state: tauri::State<'_, AppState>,
+    entry_id: String,
+    period: String,
+    offset: i32,
+) -> CommandResult<stats::StatsPayload> {
+    let mut app_state_guard = state.0.lock().await;
+    app_state_guard.stats.delete_entry(&entry_id)?;
+    let parsed = stats::StatsPeriod::from_str_lossy(&period);
+    Ok(app_state_guard.stats.build_payload(parsed, offset, now_ts()))
+}
+
+#[tauri::command]
+async fn set_session_label(
+    state: tauri::State<'_, AppState>,
+    label: String,
+) -> CommandResult<()> {
+    let mut app_state_guard = state.0.lock().await;
+    app_state_guard.current_focus_label = label.clone();
+    app_state_guard.stats.update_active_label(&label);
+    Ok(())
+}
+
+#[tauri::command]
+async fn export_stats(
+    state: tauri::State<'_, AppState>,
+    format: String,
+    file_path: String,
+) -> CommandResult<()> {
+    let app_state_guard = state.0.lock().await;
+    let path = PathBuf::from(&file_path);
+    match format.to_ascii_lowercase().as_str() {
+        "csv" => app_state_guard.stats.export_csv(&path)?,
+        _ => app_state_guard.stats.export_json(&path)?,
+    }
+    Ok(())
+}
+
+#[tauri::command]
+async fn import_stats(
+    state: tauri::State<'_, AppState>,
+    file_path: String,
+    merge: bool,
+    period: String,
+    offset: i32,
+) -> CommandResult<(usize, stats::StatsPayload)> {
+    let mut app_state_guard = state.0.lock().await;
+    let path = PathBuf::from(&file_path);
+    let count = app_state_guard.stats.import_json(&path, merge)?;
+    let parsed = stats::StatsPeriod::from_str_lossy(&period);
+    Ok((
+        count,
+        app_state_guard.stats.build_payload(parsed, offset, now_ts()),
+    ))
 }
 
 fn resolve_resource_path(
