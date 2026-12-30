@@ -48,6 +48,7 @@ type SettingType
     = AutoQuit String
     | FocusTime String
     | Label SessionType String
+    | Language String
     | LongBreakTime String
     | MaxSessionDuration String
     | Rounds String

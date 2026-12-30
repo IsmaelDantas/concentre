@@ -150,6 +150,7 @@ configEncoder config =
                 |> Maybe.withDefault Encode.null
           )
         , ( "focus_duration", Encode.int config.focusDuration )
+        , ( "language", Encode.string config.language )
         , ( "last_seen_version"
           , config.lastSeenVersion
                 |> Maybe.map Encode.string
@@ -199,6 +200,7 @@ configDecoder =
         |> Pipe.required "desktop_notifications" Decode.bool
         |> Pipe.optional "focus_audio" (Decode.maybe Decode.string) Nothing
         |> Pipe.required "focus_duration" Decode.int
+        |> Pipe.optional "language" Decode.string "pt-BR"
         |> Pipe.optional "last_seen_version" (Decode.maybe Decode.string) Nothing
         |> Pipe.optional "long_break_audio" (Decode.maybe Decode.string) Nothing
         |> Pipe.required "long_break_duration" Decode.int

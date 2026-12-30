@@ -3,6 +3,7 @@ module View.Nav exposing (navView)
 import Html exposing (Html, a, div, h1, nav, span, text)
 import Html.Attributes exposing (attribute, class, href, style, target, title)
 import Html.Events exposing (onClick)
+import I18n exposing (Translations)
 import Svg exposing (svg)
 import Svg.Attributes as SvgAttr
 
@@ -16,11 +17,11 @@ newsBadge visible =
         text ""
 
 
-navView : { drawerOpen : Bool, newsUrl : String, onDrawerToggle : msg, onNewsBadgeClick : msg, onWindowClose : msg, onWindowMinimize : msg, showNewsBadge : Bool } -> Html msg
-navView { drawerOpen, newsUrl, onDrawerToggle, onNewsBadgeClick, onWindowClose, onWindowMinimize, showNewsBadge } =
+navView : { drawerOpen : Bool, newsUrl : String, onDrawerToggle : msg, onNewsBadgeClick : msg, onWindowClose : msg, onWindowMinimize : msg, showNewsBadge : Bool, t : Translations } -> Html msg
+navView { drawerOpen, newsUrl, onDrawerToggle, onNewsBadgeClick, onWindowClose, onWindowMinimize, showNewsBadge, t } =
     nav [ class "titlebar" ]
         [ div [ class "icon-group" ]
-            [ div [ title "Settings", class "icon-wrapper", class "icon-wrapper--titlebar", class "icon-wrapper--single", onClick onDrawerToggle ]
+            [ div [ title t.navSettings, class "icon-wrapper", class "icon-wrapper--titlebar", class "icon-wrapper--single", onClick onDrawerToggle ]
                 [ div
                     [ class "menu-wrapper"
                     , class
@@ -48,10 +49,10 @@ navView { drawerOpen, newsUrl, onDrawerToggle, onNewsBadgeClick, onWindowClose, 
                             "https://ko-fi.com/vjousse"
                      , title <|
                         if showNewsBadge then
-                            "Get latest news"
+                            t.navGetNews
 
                         else
-                            "Support development"
+                            t.navSupport
                      ]
                         ++ (if showNewsBadge then
                                 [ onClick onNewsBadgeClick ]

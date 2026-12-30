@@ -5,6 +5,7 @@ import Config exposing (Config)
 import Html exposing (Html, div, input, p, section, text)
 import Html.Attributes exposing (class, id, style, title, type_, value)
 import Html.Events exposing (onClick, onInput, onMouseLeave, onMouseOver)
+import I18n exposing (Translations)
 import Pomodoro
 import Seconds exposing (Seconds)
 import SessionStatus exposing (SessionStatus(..))
@@ -29,6 +30,7 @@ type alias EventHandlers msg =
 
 view :
     EventHandlers msg
+    -> Translations
     ->
         { model
             | config : Config
@@ -41,7 +43,7 @@ view :
             , volumeSliderHidden : Bool
         }
     -> Html msg
-view eventHandlers ({ config, strokeDasharray, theme, pomodoroState, focusLabel, shortBreakLabel, longBreakLabel } as model) =
+view eventHandlers t ({ config, strokeDasharray, theme, pomodoroState, focusLabel, shortBreakLabel, longBreakLabel } as model) =
     div [ class "timer-wrapper" ]
         (case pomodoroState of
             Just state ->
@@ -56,11 +58,11 @@ view eventHandlers ({ config, strokeDasharray, theme, pomodoroState, focusLabel,
                     shortBreakLabel
                     longBreakLabel
                 , playPauseView eventHandlers state.currentSession.status
-                , footerView eventHandlers model
+                , footerView eventHandlers t model
                 ]
 
             Nothing ->
-                [ div [] [ text "" ], footerView eventHandlers model ]
+                [ div [] [ text "" ], footerView eventHandlers t model ]
         )
 
 
@@ -223,20 +225,21 @@ playPauseView { onTogglePlayStatus } sessionStatus =
 
 footerView :
     { eventHandlers | onCurrentRoundSkip : msg, onReset : ResetType -> msg, onSetVolumeBarVisibility : Bool -> msg, onToggleMute : Bool -> msg, onVolumeUpdate : String -> msg }
+    -> Translations
     -> { model | config : Config, pomodoroState : Maybe Pomodoro.State, volumeSliderHidden : Bool }
     -> Html msg
-footerView eventHandlers model =
+footerView eventHandlers t model =
     section [ class "container", class "footer" ]
         [ div [ class "round-wrapper" ]
             [ p [ class "total-rounds" ] [ text <| String.fromInt (model.pomodoroState |> Maybe.map (\state -> state.currentWorkRoundNumber) |> Maybe.withDefault 1) ++ "/" ++ String.fromInt model.config.maxRoundNumber ]
             , div [ class "reset-rounds" ]
-                [ p [ class "text-button", title "Reset current round", onClick <| eventHandlers.onReset CurrentRound ] [ text "Reset round" ]
-                , text " or "
-                , p [ class "text-button", title "Reset the whole session", onClick <| eventHandlers.onReset EntireSession ] [ text "session" ]
+                [ p [ class "text-button", title t.timerResetRoundTitle, onClick <| eventHandlers.onReset CurrentRound ] [ text t.timerResetRound ]
+                , text t.timerOr
+                , p [ class "text-button", title t.timerResetSessionTitle, onClick <| eventHandlers.onReset EntireSession ] [ text t.timerResetSession ]
                 ]
             ]
         , div [ class "icon-group", style "position" "absolute", style "right" "0px" ]
-            [ div [ class "icon-wrapper", class "icon-wrapper--double--left", title "Skip the current round", onClick eventHandlers.onCurrentRoundSkip ]
+            [ div [ class "icon-wrapper", class "icon-wrapper--double--left", title t.timerSkipTitle, onClick eventHandlers.onCurrentRoundSkip ]
                 [ svg
                     [ SvgAttr.version "1.2"
                     , SvgAttr.baseProfile "tiny"
@@ -305,7 +308,7 @@ footerView eventHandlers model =
                     , id "toggle-mute"
                     , onMouseOver (eventHandlers.onSetVolumeBarVisibility True)
                     , onClick (eventHandlers.onToggleMute (not model.config.muted))
-                    , title "Mute"
+                    , title t.timerMute
                     ]
                     [ if model.config.muted == False then
                         svg

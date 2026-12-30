@@ -14,7 +14,6 @@ module Stats exposing
     , WeeklyStatsView
     , defaultUiState
     , deleteEntryEncoder
-    , entryKindToString
     , exportStatsEncoder
     , formatDuration
     , formatEfficiency
@@ -56,22 +55,6 @@ type EntryKind
     | LongBreak
     | ManualAdjustment
     | ShortBreak
-
-
-entryKindToString : EntryKind -> String
-entryKindToString kind =
-    case kind of
-        Focus ->
-            "Focus"
-
-        LongBreak ->
-            "Long break"
-
-        ManualAdjustment ->
-            "Manual"
-
-        ShortBreak ->
-            "Short break"
 
 
 type alias StatsConfig =

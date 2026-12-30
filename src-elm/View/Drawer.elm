@@ -5,6 +5,7 @@ import Config exposing (Config)
 import Html exposing (Html, a, div, h2, input, option, p, section, select, span, text)
 import Html.Attributes exposing (class, href, id, selected, style, target, title, type_, value)
 import Html.Events exposing (onBlur, onClick, onInput)
+import I18n exposing (Translations)
 import SessionType exposing (SessionType(..))
 import Stats exposing (StatsUiState)
 import Svg exposing (path, svg)
@@ -38,35 +39,42 @@ view :
         }
     -> Html msg
 view eventHandlers model =
+    let
+        lang =
+            I18n.fromString model.config.language
+
+        t =
+            I18n.translations lang
+    in
     div
         [ id "drawer"
         ]
         [ case model.settingTab of
             AboutTab ->
-                aboutSettingView model.appVersion
+                aboutSettingView t model.appVersion
 
             SettingsTab ->
-                settingsSettingView eventHandlers model.config
+                settingsSettingView eventHandlers lang t model.config
 
             SoundsTab ->
-                soundsSettingView eventHandlers model.config
+                soundsSettingView eventHandlers t model.config
 
             StatsTab ->
-                View.Stats.view eventHandlers.statsHandlers model.statsUi
+                View.Stats.view eventHandlers.statsHandlers lang t model.statsUi
 
             TextTab ->
-                textSettingView eventHandlers model.config
+                textSettingView eventHandlers t model.config
 
             ThemeTab ->
-                themeSettingView eventHandlers model.themes model.theme
+                themeSettingView eventHandlers t model.themes model.theme
 
             TimerTab ->
-                timerSettingView eventHandlers model.config
+                timerSettingView eventHandlers t model.config
         , div
             [ class "drawer-menu"
             ]
             [ div
-                [ title "Timer Configuration"
+                [ title t.tabTimer
                 , class "drawer-menu-wrapper"
                 , class
                     (if model.settingTab == TimerTab then
@@ -110,7 +118,7 @@ view eventHandlers model =
                     ]
                 ]
             , div
-                [ title "Study Stats"
+                [ title t.tabStats
                 , class "drawer-menu-wrapper"
                 , class
                     (if model.settingTab == StatsTab then
@@ -142,7 +150,7 @@ view eventHandlers model =
                     ]
                 ]
             , div
-                [ title "Options"
+                [ title t.tabOptions
                 , class "drawer-menu-wrapper"
                 , class
                     (if model.settingTab == SettingsTab then
@@ -175,7 +183,7 @@ view eventHandlers model =
                     ]
                 ]
             , div
-                [ title "Options"
+                [ title t.tabThemes
                 , class "drawer-menu-wrapper"
                 , class
                     (if model.settingTab == ThemeTab then
@@ -208,7 +216,7 @@ view eventHandlers model =
                     ]
                 ]
             , div
-                [ title "Sounds"
+                [ title t.tabSounds
                 , class "drawer-menu-wrapper"
                 , class
                     (if model.settingTab == SoundsTab then
@@ -245,7 +253,7 @@ view eventHandlers model =
                     ]
                 ]
             , div
-                [ title "Text"
+                [ title t.tabText
                 , class "drawer-menu-wrapper"
                 , class
                     (if model.settingTab == TextTab then
@@ -280,7 +288,7 @@ view eventHandlers model =
                     ]
                 ]
             , div
-                [ title "About"
+                [ title t.tabAbout
                 , class "drawer-menu-wrapper"
                 , class
                     (if model.settingTab == AboutTab then
@@ -342,16 +350,17 @@ settingWrapperToggle title msg settingActive =
 
 audioFileWrapper :
     { eventHandlers | onAudioFileRequested : SessionType -> msg, onAudioFileReset : SessionType -> msg }
+    -> Translations
     -> Maybe String
     -> SessionType
     -> String
     -> Html msg
-audioFileWrapper { onAudioFileRequested, onAudioFileReset } audioFile sessionType soundTitle =
+audioFileWrapper { onAudioFileRequested, onAudioFileReset } t audioFile sessionType soundTitle =
     div [ class "setting-wrapper-multi" ]
         [ div
             [ class "setting-wrapper"
             ]
-            [ p [ class "setting-title" ] [ span [ style "font-weight" "bold" ] [ text soundTitle ], text " start sound" ]
+            [ p [ class "setting-title" ] [ span [ style "font-weight" "bold" ] [ text soundTitle ], text t.soundStartSuffix ]
             , p [ class "setting-title" ]
                 [ a
                     [ class
@@ -364,10 +373,10 @@ audioFileWrapper { onAudioFileRequested, onAudioFileReset } audioFile sessionTyp
                                         ""
                                )
                         )
-                    , title "Reset to default sound"
+                    , title t.soundResetDefault
                     , onClick <| onAudioFileReset sessionType
                     ]
-                    [ text "default" ]
+                    [ text t.soundDefaultButton ]
                 , a
                     [ class
                         ("setting-button right"
@@ -379,10 +388,10 @@ audioFileWrapper { onAudioFileRequested, onAudioFileReset } audioFile sessionTyp
                                         ""
                                )
                         )
-                    , title "Choose custom sound"
+                    , title t.soundChooseCustom
                     , onClick <| onAudioFileRequested sessionType
                     ]
-                    [ text "custom" ]
+                    [ text t.soundCustomButton ]
                 ]
             ]
         , div
@@ -393,10 +402,10 @@ audioFileWrapper { onAudioFileRequested, onAudioFileReset } audioFile sessionTyp
                     [ text
                         (case audioFile of
                             Just fileName ->
-                                "Using custom " ++ fileName
+                                t.soundCustomButton ++ ": " ++ fileName
 
                             Nothing ->
-                                "Using default"
+                                t.soundDefaultButton
                         )
                     ]
                 ]
@@ -409,21 +418,22 @@ timerSettingView :
         | onSettingUpdate : SettingType -> msg
         , onSettingsReset : msg
     }
+    -> Translations
     -> Config
     -> Html msg
-timerSettingView { onSettingUpdate, onSettingsReset } config =
+timerSettingView { onSettingUpdate, onSettingsReset } t config =
     div [ class "container" ]
         [ p
             [ class "drawer-heading"
             ]
-            [ text "Timer" ]
+            [ text t.timerHeading ]
         , div
             [ class "setting-wrapper"
             ]
             [ p
                 [ class "setting-title"
                 ]
-                [ text "Focus" ]
+                [ text t.timerFocus ]
             , p
                 [ class "setting-value"
                 ]
@@ -466,7 +476,7 @@ timerSettingView { onSettingUpdate, onSettingsReset } config =
             [ p
                 [ class "setting-title"
                 ]
-                [ text "Short Break" ]
+                [ text t.timerShortBreak ]
             , p
                 [ class "setting-value"
                 ]
@@ -508,7 +518,7 @@ timerSettingView { onSettingUpdate, onSettingsReset } config =
             [ p
                 [ class "setting-title"
                 ]
-                [ text "Long Break" ]
+                [ text t.timerLongBreak ]
             , p
                 [ class "setting-value"
                 ]
@@ -550,7 +560,7 @@ timerSettingView { onSettingUpdate, onSettingsReset } config =
             [ p
                 [ class "setting-title"
                 ]
-                [ text "Rounds" ]
+                [ text t.timerRounds ]
             , p
                 [ class "setting-value"
                 ]
@@ -593,42 +603,54 @@ timerSettingView { onSettingUpdate, onSettingsReset } config =
                 [ class "text-button"
                 , onClick onSettingsReset
                 ]
-                [ text "Reset Defaults" ]
+                [ text t.resetDefaults ]
             ]
         ]
 
 
-settingsSettingView : { eventHandlers | onSettingUpdate : SettingType -> msg } -> Config -> Html msg
-settingsSettingView { onSettingUpdate } config =
+settingsSettingView : { eventHandlers | onSettingUpdate : SettingType -> msg } -> I18n.Language -> Translations -> Config -> Html msg
+settingsSettingView { onSettingUpdate } lang t config =
     div [ class "container", id "settings" ]
         [ p
             [ class "drawer-heading"
             ]
-            [ text "General Settings" ]
-        , settingWrapperToggle "Always On Top" (onSettingUpdate <| Toggle AlwaysOnTop) config.alwaysOnTop
-        , settingWrapperToggle "Auto-start Work Timer after Break" (onSettingUpdate <| Toggle AutoStartWorkTimer) config.autoStartWorkTimer
-        , settingWrapperToggle "Auto-start Work Timer at app startup" (onSettingUpdate <| Toggle AutoStartOnAppStartup) config.autoStartOnAppStartup
-        , settingWrapperToggle "Auto-start Break Timer after Work" (onSettingUpdate <| Toggle AutoStartBreakTimer) config.autoStartBreakTimer
-        , settingWrapperToggle "Auto-start the app on system startup" (onSettingUpdate <| Toggle SystemStartupAutoStart) config.systemStartupAutoStart
+            [ text t.generalHeading ]
         , div
             [ class "setting-wrapper"
             ]
-            [ p [ class "setting-title", style "margin-top" "0.3rem" ] [ text "Auto-quit App" ]
+            [ p [ class "setting-title", style "margin-top" "0.3rem" ] [ text t.languageLabel ]
             , div
                 []
-                [ select [ onInput (AutoQuit >> onSettingUpdate) ]
-                    [ option [ value "", selected (config.autoQuit == Nothing) ] [ text "Never" ]
-                    , option [ value "Focus", selected (config.autoQuit == Just Focus) ] [ text "After Focus" ]
-                    , option [ value "ShortBreak", selected (config.autoQuit == Just ShortBreak) ] [ text "After Short Break" ]
-                    , option [ value "LongBreak", selected (config.autoQuit == Just LongBreak) ] [ text "After Long Break" ]
+                [ select [ onInput (Language >> onSettingUpdate) ]
+                    [ option [ value "pt-BR", selected (lang == I18n.PtBr) ] [ text "Português (BR)" ]
+                    , option [ value "en", selected (lang == I18n.En) ] [ text "English" ]
                     ]
                 ]
             ]
-        , settingWrapperToggle "Desktop Notifications" (onSettingUpdate <| Toggle DesktopNotifications) config.desktopNotifications
+        , settingWrapperToggle t.timerAlwaysOnTop (onSettingUpdate <| Toggle AlwaysOnTop) config.alwaysOnTop
+        , settingWrapperToggle t.autoStartWork (onSettingUpdate <| Toggle AutoStartWorkTimer) config.autoStartWorkTimer
+        , settingWrapperToggle t.autoStartOnStartup (onSettingUpdate <| Toggle AutoStartOnAppStartup) config.autoStartOnAppStartup
+        , settingWrapperToggle t.autoStartBreak (onSettingUpdate <| Toggle AutoStartBreakTimer) config.autoStartBreakTimer
+        , settingWrapperToggle t.systemStartupAutoStart (onSettingUpdate <| Toggle SystemStartupAutoStart) config.systemStartupAutoStart
         , div
             [ class "setting-wrapper"
             ]
-            [ p [ class "setting-title", style "margin-top" "0.3rem" ] [ text "Max Session Duration" ]
+            [ p [ class "setting-title", style "margin-top" "0.3rem" ] [ text t.autoQuitApp ]
+            , div
+                []
+                [ select [ onInput (AutoQuit >> onSettingUpdate) ]
+                    [ option [ value "", selected (config.autoQuit == Nothing) ] [ text t.autoQuitNever ]
+                    , option [ value "Focus", selected (config.autoQuit == Just Focus) ] [ text t.autoQuitAfterFocus ]
+                    , option [ value "ShortBreak", selected (config.autoQuit == Just ShortBreak) ] [ text t.autoQuitAfterShortBreak ]
+                    , option [ value "LongBreak", selected (config.autoQuit == Just LongBreak) ] [ text t.autoQuitAfterLongBreak ]
+                    ]
+                ]
+            ]
+        , settingWrapperToggle t.desktopNotifications (onSettingUpdate <| Toggle DesktopNotifications) config.desktopNotifications
+        , div
+            [ class "setting-wrapper"
+            ]
+            [ p [ class "setting-title", style "margin-top" "0.3rem" ] [ text t.maxSessionDuration ]
             , div
                 [ class "setting-value setting-time-input-wrapper"
                 ]
@@ -646,41 +668,41 @@ settingsSettingView { onSettingUpdate } config =
                 , text ":00"
                 ]
             ]
-        , settingWrapperToggle "Minimize to Tray" (onSettingUpdate <| Toggle MinimizeToTray) config.minimizeToTray
-        , settingWrapperToggle "Minimize to Tray on Close" (onSettingUpdate <| Toggle MinimizeToTrayOnClose) config.minimizeToTrayOnClose
-        , settingWrapperToggle "Start minimized to Tray" (onSettingUpdate <| Toggle StartMinimized) config.startMinimized
+        , settingWrapperToggle t.minimizeToTray (onSettingUpdate <| Toggle MinimizeToTray) config.minimizeToTray
+        , settingWrapperToggle t.minimizeToTrayOnClose (onSettingUpdate <| Toggle MinimizeToTrayOnClose) config.minimizeToTrayOnClose
+        , settingWrapperToggle t.startMinimized (onSettingUpdate <| Toggle StartMinimized) config.startMinimized
         ]
 
 
-soundsSettingView : EventHandlers msg -> Config -> Html msg
-soundsSettingView eventHandlers config =
+soundsSettingView : EventHandlers msg -> Translations -> Config -> Html msg
+soundsSettingView eventHandlers t config =
     div [ class "container", id "sound-settings" ]
         [ p
             [ class "drawer-heading"
             ]
-            [ text "Sound Settings" ]
-        , settingWrapperToggle "Tick Sounds - Break" (eventHandlers.onSettingUpdate <| Toggle TickSoundsDuringBreak) config.tickSoundsDuringBreak
-        , settingWrapperToggle "Tick Sounds - Work" (eventHandlers.onSettingUpdate <| Toggle TickSoundsDuringWork) config.tickSoundsDuringWork
-        , audioFileWrapper eventHandlers config.shortBreakAudio ShortBreak "Short break"
-        , audioFileWrapper eventHandlers config.longBreakAudio LongBreak "Long break"
-        , audioFileWrapper eventHandlers config.focusAudio Focus "Work session"
+            [ text t.soundHeading ]
+        , settingWrapperToggle t.tickSoundsBreak (eventHandlers.onSettingUpdate <| Toggle TickSoundsDuringBreak) config.tickSoundsDuringBreak
+        , settingWrapperToggle t.tickSoundsWork (eventHandlers.onSettingUpdate <| Toggle TickSoundsDuringWork) config.tickSoundsDuringWork
+        , audioFileWrapper eventHandlers t config.shortBreakAudio ShortBreak t.soundShortBreakLabel
+        , audioFileWrapper eventHandlers t config.longBreakAudio LongBreak t.soundLongBreakLabel
+        , audioFileWrapper eventHandlers t config.focusAudio Focus t.soundFocusLabel
         ]
 
 
-textSettingView : { eventHandlers | onSettingUpdate : SettingType -> msg } -> Config -> Html msg
-textSettingView { onSettingUpdate } config =
+textSettingView : { eventHandlers | onSettingUpdate : SettingType -> msg } -> Translations -> Config -> Html msg
+textSettingView { onSettingUpdate } t config =
     div [ class "container", id "text-settings" ]
         [ p
             [ class "drawer-heading"
             ]
-            [ text "Text Settings" ]
+            [ text t.textHeading ]
         , div
             [ class "setting-wrapper"
             ]
             [ p
                 [ class "setting-title"
                 ]
-                [ text "Default focus label" ]
+                [ text t.defaultFocusLabelTitle ]
             , p
                 [ class "setting-value"
                 ]
@@ -699,7 +721,7 @@ textSettingView { onSettingUpdate } config =
             [ p
                 [ class "setting-title"
                 ]
-                [ text "Default short break label" ]
+                [ text t.defaultShortBreakLabelTitle ]
             , p
                 [ class "setting-value"
                 ]
@@ -710,8 +732,6 @@ textSettingView { onSettingUpdate } config =
                     , onInput <| Label ShortBreak >> onSettingUpdate
                     ]
                     []
-
-                -- , text ":00"
                 ]
             ]
         , div
@@ -720,7 +740,7 @@ textSettingView { onSettingUpdate } config =
             [ p
                 [ class "setting-title"
                 ]
-                [ text "Default long break label" ]
+                [ text t.defaultLongBreakLabelTitle ]
             , p
                 [ class "setting-value"
                 ]
@@ -736,22 +756,22 @@ textSettingView { onSettingUpdate } config =
         ]
 
 
-aboutSettingView : String -> Html msg
-aboutSettingView appVersion =
+aboutSettingView : Translations -> String -> Html msg
+aboutSettingView t appVersion =
     div [ class "container", id "about" ]
-        [ p [ class "drawer-heading" ] [ text "About" ]
+        [ p [ class "drawer-heading" ] [ text t.aboutHeading ]
         , section []
             [ h2 [] [ text "Concentré" ]
-            , p [ class "label" ] [ text "Formerly Pomodorolm" ]
+            , p [ class "label" ] [ text t.aboutSubtitle ]
             , p [ class "label" ]
-                [ text <| "Version: " ++ appVersion ++ " "
+                [ text <| t.aboutVersionPrefix ++ appVersion ++ " "
                 , a
                     [ href <| "https://github.com/vjousse/concentre/releases/tag/app-v" ++ appVersion
                     , class "label"
                     , class "link"
                     , target "_blank"
                     ]
-                    [ text "(release notes)" ]
+                    [ text t.aboutViewReleaseNotes ]
                 ]
             , p [ class "label" ]
                 [ a
@@ -760,10 +780,10 @@ aboutSettingView appVersion =
                     , class "link"
                     , target "_blank"
                     ]
-                    [ text "Licence, Documentation and Source Code" ]
+                    [ text t.aboutViewLicense ]
                 ]
             , p [ class "label", style "padding-top" "2em" ]
-                [ text "❤️ Support Concentré"
+                [ text t.aboutSupportHeading
                 ]
             , p [ class "label" ]
                 [ a
@@ -772,38 +792,38 @@ aboutSettingView appVersion =
                     , class "link"
                     , target "_blank"
                     ]
-                    [ text "Support development on Ko-fi →" ]
+                    [ text t.aboutSupportLink ]
                 ]
             ]
         ]
 
 
-themeSettingView : { eventHandlers | onThemeChange : Theme -> msg } -> List Theme -> Theme -> Html msg
-themeSettingView { onThemeChange } themes theme =
+themeSettingView : { eventHandlers | onThemeChange : Theme -> msg } -> Translations -> List Theme -> Theme -> Html msg
+themeSettingView { onThemeChange } t themes theme =
     div [ class "container", id "theme" ]
-        (p [ class "drawer-heading" ] [ text "Themes" ]
+        (p [ class "drawer-heading" ] [ text t.themesHeading ]
             :: (themes
                     |> List.map
-                        (\t ->
+                        (\item ->
                             let
                                 name =
-                                    t.name
+                                    item.name
 
                                 colors =
-                                    t.colors
+                                    item.colors
                             in
                             div
                                 [ class "setting-wrapper"
                                 , style "background-color" (Color.toCSSHex colors.background)
                                 , style "border-color" (Color.toCSSHex colors.accent)
-                                , onClick <| onThemeChange t
+                                , onClick <| onThemeChange item
                                 ]
                                 [ p
                                     [ class "setting-title"
                                     , style "color" (Color.toCSSHex colors.foreground)
                                     ]
                                     [ text name ]
-                                , if t == theme then
+                                , if item == theme then
                                     svg
                                         [ SvgAttr.viewBox "0 0 24 24"
                                         , SvgAttr.class "icon--theme-check"

@@ -6,6 +6,7 @@ import Config exposing (Config)
 import Html exposing (Html, button, div, p, text)
 import Html.Attributes exposing (attribute, class, id)
 import Html.Events exposing (onClick)
+import I18n
 import Json
     exposing
         ( ExternalMessage(..)
@@ -104,12 +105,13 @@ init flags =
             , autoStartBreakTimer = True
             , autoStartOnAppStartup = False
             , autoStartWorkTimer = True
-            , defaultFocusLabel = "Focus"
-            , defaultLongBreakLabel = "Long break"
-            , defaultShortBreakLabel = "Short break"
+            , defaultFocusLabel = "Foco"
+            , defaultLongBreakLabel = "Pausa longa"
+            , defaultShortBreakLabel = "Pausa curta"
             , desktopNotifications = True
             , focusAudio = Nothing
             , focusDuration = 1500
+            , language = "pt-BR"
             , lastSeenVersion = Nothing
             , longBreakAudio = Nothing
             , longBreakDuration = 1200
@@ -131,11 +133,11 @@ init flags =
       , currentState = currentState
       , drawerOpen = False
       , error = Nothing
-      , focusLabel = "Focus"
-      , longBreakLabel = "Long break"
+      , focusLabel = "Foco"
+      , longBreakLabel = "Pausa longa"
       , pomodoroState = Nothing
       , settingTab = TimerTab
-      , shortBreakLabel = "Short break"
+      , shortBreakLabel = "Pausa curta"
       , statsUi = Stats.defaultUiState
       , strokeDasharray = 691.3321533203125
       , theme = theme
@@ -647,6 +649,39 @@ update msg ({ config } as model) =
                             )
                                 |> withNoCmd
 
+                        Language newLangStr ->
+                            let
+                                oldLang =
+                                    I18n.fromString config.language
+
+                                newLang =
+                                    I18n.fromString newLangStr
+
+                                newDefaultFocus =
+                                    I18n.swapDefaultLabel Focus oldLang newLang config.defaultFocusLabel
+
+                                newDefaultShort =
+                                    I18n.swapDefaultLabel ShortBreak oldLang newLang config.defaultShortBreakLabel
+
+                                newDefaultLong =
+                                    I18n.swapDefaultLabel LongBreak oldLang newLang config.defaultLongBreakLabel
+
+                                refreshCmd =
+                                    if model.statsUi.payload /= Nothing then
+                                        fetchStatsCmd model.statsUi
+
+                                    else
+                                        Cmd.none
+                            in
+                            ( { config
+                                | defaultFocusLabel = newDefaultFocus
+                                , defaultLongBreakLabel = newDefaultLong
+                                , defaultShortBreakLabel = newDefaultShort
+                                , language = I18n.toString newLang
+                              }
+                            , refreshCmd
+                            )
+
                         LongBreakTime value ->
                             { config | longBreakDuration = min (config.maxSessionDuration * 60) (toInt value * 60) } |> withReset
 
@@ -703,11 +738,50 @@ update msg ({ config } as model) =
                                     { config | tickSoundsDuringWork = not config.tickSoundsDuringWork }
                             )
                                 |> withNoCmd
+
+                labelUpdates =
+                    case settingType of
+                        Language newLangStr ->
+                            let
+                                oldLang =
+                                    I18n.fromString config.language
+
+                                newLang =
+                                    I18n.fromString newLangStr
+
+                                updatedFocus =
+                                    I18n.swapDefaultLabel Focus oldLang newLang model.focusLabel
+
+                                syncCmd =
+                                    if updatedFocus /= model.focusLabel then
+                                        sendMessageFromElm (elmMessageEncoder { name = "set_session_label", value = Just updatedFocus })
+
+                                    else
+                                        Cmd.none
+                            in
+                            { cmd = syncCmd
+                            , focusLabel = updatedFocus
+                            , longBreakLabel = I18n.swapDefaultLabel LongBreak oldLang newLang model.longBreakLabel
+                            , shortBreakLabel = I18n.swapDefaultLabel ShortBreak oldLang newLang model.shortBreakLabel
+                            }
+
+                        _ ->
+                            { cmd = Cmd.none
+                            , focusLabel = model.focusLabel
+                            , longBreakLabel = model.longBreakLabel
+                            , shortBreakLabel = model.shortBreakLabel
+                            }
             in
-            ( { model | config = newConfig }
+            ( { model
+                | config = newConfig
+                , focusLabel = labelUpdates.focusLabel
+                , longBreakLabel = labelUpdates.longBreakLabel
+                , shortBreakLabel = labelUpdates.shortBreakLabel
+              }
             , Cmd.batch
                 [ sendMessageFromElm (elmMessageBuilder "update_config" newConfig configEncoder)
                 , newCmd
+                , labelUpdates.cmd
                 ]
             )
 
@@ -808,6 +882,9 @@ processExternalInitMessage c model =
 processExternalRustMessage : Pomodoro.State -> Model -> ( Model, Cmd Msg )
 processExternalRustMessage pomodoroState model =
     let
+        t =
+            I18n.translations (I18n.fromString model.config.language)
+
         getNotification : String -> String -> String -> Seconds -> RGB -> Notification
         getNotification title body name duration (RGB r g b) =
             let
@@ -815,18 +892,7 @@ processExternalRustMessage pomodoroState model =
                     (duration |> toFloat) / 60 |> round
             in
             { blue = b
-            , body =
-                "Start a "
-                    ++ String.fromInt minutes
-                    ++ " minute"
-                    ++ (if minutes > 1 then
-                            "s"
-
-                        else
-                            ""
-                       )
-                    ++ " "
-                    ++ body
+            , body = t.notifStartMinutes minutes body
             , green = g
             , name = name
             , red = r
@@ -883,12 +949,12 @@ processExternalRustMessage pomodoroState model =
                                         model.config
                                         "audio-work"
                                         (if state.currentSession.sessionType == ShortBreak then
-                                            "Short break completed"
+                                            t.notifShortBreakCompleted
 
                                          else
-                                            "Long break completed"
+                                            t.notifLongBreakCompleted
                                         )
-                                        "focus round"
+                                        t.notifStartFocusBody
                                         "start_focus"
                                         model.config.focusDuration
                                         currentColor
@@ -900,8 +966,8 @@ processExternalRustMessage pomodoroState model =
                                     getCmds
                                         model.config
                                         "audio-long-break"
-                                        "Focus round completed"
-                                        "long break"
+                                        t.notifFocusCompleted
+                                        t.notifLongBreakBody
                                         "start_long_break"
                                         model.config.longBreakDuration
                                         currentColor
@@ -911,8 +977,8 @@ processExternalRustMessage pomodoroState model =
                                     getCmds
                                         model.config
                                         "audio-short-break"
-                                        "Focus round completed"
-                                        "short break"
+                                        t.notifFocusCompleted
+                                        t.notifShortBreakBody
                                         "start_short_break"
                                         model.config.shortBreakDuration
                                         currentColor
@@ -1095,6 +1161,9 @@ view model =
                 , lastSeenVersion = model.config.lastSeenVersion
                 , sessionStatus = model.pomodoroState |> Maybe.map (\p -> p.currentSession.status)
                 }
+
+        t =
+            I18n.translations (I18n.fromString model.config.language)
     in
     div [ id "app" ]
         [ View.Nav.navView
@@ -1105,6 +1174,7 @@ view model =
             , onWindowClose = CloseWindow
             , onWindowMinimize = MinimizeWindow
             , showNewsBadge = showNewsBadge
+            , t = t
             }
         , if model.drawerOpen then
             View.Drawer.view
@@ -1143,6 +1213,7 @@ view model =
                 , onUpdateLabel = UpdateLabel
                 , onVolumeUpdate = UpdateVolume
                 }
+                t
                 model
         , errorView model.error
         ]

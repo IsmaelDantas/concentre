@@ -236,7 +236,7 @@ app.ports.sendMessageFromElm.subscribe(async function (message: Message) {
       if (payload !== undefined) {
         app.ports.sendMessageToElm.send({
           stats_payload: payload,
-          stats_notice: "Stats settings saved",
+          stats_notice: "settings_saved",
         });
       }
       break;
@@ -262,7 +262,7 @@ app.ports.sendMessageFromElm.subscribe(async function (message: Message) {
       if (payload !== undefined) {
         app.ports.sendMessageToElm.send({
           stats_payload: payload,
-          stats_notice: "Manual adjustment saved",
+          stats_notice: "adjustment_saved",
         });
       }
       break;
@@ -282,7 +282,7 @@ app.ports.sendMessageFromElm.subscribe(async function (message: Message) {
       if (payload !== undefined) {
         app.ports.sendMessageToElm.send({
           stats_payload: payload,
-          stats_notice: "Entry removed",
+          stats_notice: "entry_removed",
         });
       }
       break;
@@ -323,7 +323,7 @@ app.ports.sendMessageFromElm.subscribe(async function (message: Message) {
       });
       if (res !== undefined) {
         app.ports.sendMessageToElm.send({
-          stats_notice: `Exported ${ext.toUpperCase()} backup`,
+          stats_notice: `exported:${ext}`,
         });
       }
       break;
@@ -366,7 +366,7 @@ app.ports.sendMessageFromElm.subscribe(async function (message: Message) {
         const [count, payload] = res;
         app.ports.sendMessageToElm.send({
           stats_payload: payload,
-          stats_notice: `Imported ${count} ${count === 1 ? "entry" : "entries"}`,
+          stats_notice: `imported:${count}`,
         });
       }
       break;

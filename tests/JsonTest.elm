@@ -28,6 +28,7 @@ testConfig =
     , desktopNotifications = True
     , focusAudio = Just "audio_test.mp3"
     , focusDuration = 1500
+    , language = "pt-BR"
     , lastSeenVersion = Just "1.0.0"
     , longBreakAudio = Nothing
     , longBreakDuration = 1200

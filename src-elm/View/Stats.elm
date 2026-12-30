@@ -3,10 +3,12 @@ module View.Stats exposing (EventHandlers, view)
 import Html exposing (Html, button, div, input, label, option, p, select, span, text)
 import Html.Attributes exposing (checked, class, disabled, id, placeholder, selected, style, title, type_, value)
 import Html.Events exposing (onClick, onInput)
+import I18n exposing (Language, Translations)
 import Stats
     exposing
         ( DailyEntry
         , DailyStatsView
+        , EntryKind(..)
         , LabelSummary
         , MonthDayCell
         , MonthlyStatsView
@@ -15,7 +17,6 @@ import Stats
         , StatsUiState
         , WeekDayPoint
         , WeeklyStatsView
-        , entryKindToString
         , formatDuration
         , formatEfficiency
         , formatHour
@@ -43,74 +44,74 @@ type alias EventHandlers msg =
     }
 
 
-view : EventHandlers msg -> StatsUiState -> Html msg
-view handlers ui =
+view : EventHandlers msg -> Language -> Translations -> StatsUiState -> Html msg
+view handlers lang t ui =
     let
         periodLabel =
             case ( ui.period, ui.payload ) of
                 ( Daily, Just payload ) ->
-                    payload.daily |> Maybe.map .displayLabel |> Maybe.withDefault "Daily"
-
-                ( Weekly, Just payload ) ->
-                    payload.weekly |> Maybe.map .rangeLabel |> Maybe.withDefault "Weekly"
+                    payload.daily |> Maybe.map .displayLabel |> Maybe.withDefault t.statsDaily
 
                 ( Monthly, Just payload ) ->
-                    payload.monthly |> Maybe.map .monthLabel |> Maybe.withDefault "Monthly"
+                    payload.monthly |> Maybe.map .monthLabel |> Maybe.withDefault t.statsMonthly
+
+                ( Weekly, Just payload ) ->
+                    payload.weekly |> Maybe.map .rangeLabel |> Maybe.withDefault t.statsWeekly
 
                 _ ->
-                    "Loading..."
+                    t.statsLoading
     in
     div [ class "container", id "stats" ]
-        [ headerView handlers ui
-        , noticeView handlers ui.notice
+        [ headerView handlers t ui
+        , noticeView handlers lang ui.notice
         , if ui.settingsOpen then
             case ui.payload of
                 Just payload ->
-                    settingsPanelView handlers payload.config
+                    settingsPanelView handlers t payload.config
 
                 Nothing ->
                     text ""
 
           else
             text ""
-        , periodTabsView handlers ui.period
-        , navigatorView handlers ui.offset periodLabel
+        , periodTabsView handlers t ui.period
+        , navigatorView handlers t ui.offset periodLabel
         , case ui.payload of
             Just payload ->
                 case ui.period of
                     Daily ->
                         case payload.daily of
                             Just daily ->
-                                dailyView handlers ui daily
+                                dailyView handlers t ui daily
 
                             Nothing ->
-                                p [ class "stats-empty" ] [ text "No daily data available." ]
+                                p [ class "stats-empty" ] [ text t.statsNoDailyData ]
 
                     Monthly ->
                         case payload.monthly of
                             Just monthly ->
-                                monthlyView handlers monthly
+                                monthlyView handlers t monthly
 
                             Nothing ->
-                                p [ class "stats-empty" ] [ text "No monthly data available." ]
+                                p [ class "stats-empty" ] [ text t.statsNoMonthlyData ]
 
                     Weekly ->
                         case payload.weekly of
                             Just weekly ->
-                                weeklyView handlers weekly
+                                weeklyView handlers t weekly
 
                             Nothing ->
-                                p [ class "stats-empty" ] [ text "No weekly data available." ]
+                                p [ class "stats-empty" ] [ text t.statsNoWeeklyData ]
 
             Nothing ->
-                p [ class "stats-empty" ] [ text "Loading study statistics..." ]
+                p [ class "stats-empty" ] [ text t.statsLoading ]
         ]
 
 
-headerView : EventHandlers msg -> StatsUiState -> Html msg
-headerView handlers ui =
+headerView : EventHandlers msg -> Translations -> StatsUiState -> Html msg
+headerView handlers t ui =
     div [ class "stats-header" ]
-        [ p [ class "drawer-heading stats-heading" ] [ text "Stats" ]
+        [ p [ class "drawer-heading stats-heading" ] [ text t.statsHeading ]
         , div [ class "stats-header-actions" ]
             [ if ui.period == Daily then
                 button
@@ -124,7 +125,7 @@ headerView handlers ui =
                                )
                         )
                     , onClick handlers.onToggleAdjustOpen
-                    , title "Manual adjustment"
+                    , title t.adjustTitle
                     , type_ "button"
                     ]
                     [ text "+/-" ]
@@ -142,7 +143,7 @@ headerView handlers ui =
                            )
                     )
                 , onClick handlers.onToggleSettingsOpen
-                , title "Stats settings"
+                , title t.statsSettingsTitle
                 , type_ "button"
                 ]
                 [ Svg.svg
@@ -160,12 +161,12 @@ headerView handlers ui =
         ]
 
 
-noticeView : EventHandlers msg -> Maybe String -> Html msg
-noticeView handlers maybeNotice =
+noticeView : EventHandlers msg -> Language -> Maybe String -> Html msg
+noticeView handlers lang maybeNotice =
     case maybeNotice of
-        Just msgText ->
+        Just msgCode ->
             div [ class "stats-notice" ]
-                [ span [] [ text msgText ]
+                [ span [] [ text (I18n.noticeText lang msgCode) ]
                 , button
                     [ class "stats-notice-close"
                     , onClick handlers.onDismissNotice
@@ -178,8 +179,8 @@ noticeView handlers maybeNotice =
             text ""
 
 
-periodTabsView : EventHandlers msg -> StatsPeriod -> Html msg
-periodTabsView handlers activePeriod =
+periodTabsView : EventHandlers msg -> Translations -> StatsPeriod -> Html msg
+periodTabsView handlers t activePeriod =
     let
         tabBtn p labelStr =
             button
@@ -198,19 +199,19 @@ periodTabsView handlers activePeriod =
                 [ text labelStr ]
     in
     div [ class "stats-segmented" ]
-        [ tabBtn Daily "Daily"
-        , tabBtn Weekly "Weekly"
-        , tabBtn Monthly "Monthly"
+        [ tabBtn Daily t.statsDaily
+        , tabBtn Weekly t.statsWeekly
+        , tabBtn Monthly t.statsMonthly
         ]
 
 
-navigatorView : EventHandlers msg -> Int -> String -> Html msg
-navigatorView handlers offset labelStr =
+navigatorView : EventHandlers msg -> Translations -> Int -> String -> Html msg
+navigatorView handlers t offset labelStr =
     div [ class "stats-nav" ]
         [ button
             [ class "stats-nav-btn"
             , onClick (handlers.onChangeOffset (offset - 1))
-            , title "Previous"
+            , title t.statsPrevious
             , type_ "button"
             ]
             [ text "‹" ]
@@ -219,7 +220,7 @@ navigatorView handlers offset labelStr =
             [ class "stats-nav-btn"
             , disabled (offset >= 0)
             , onClick (handlers.onChangeOffset (min 0 (offset + 1)))
-            , title "Next"
+            , title t.statsNext
             , type_ "button"
             ]
             [ text "›" ]
@@ -230,8 +231,8 @@ navigatorView handlers offset labelStr =
 -- SETTINGS PANEL
 
 
-settingsPanelView : EventHandlers msg -> StatsConfig -> Html msg
-settingsPanelView handlers cfg =
+settingsPanelView : EventHandlers msg -> Translations -> StatsConfig -> Html msg
+settingsPanelView handlers t cfg =
     let
         dailyHours =
             cfg.dailyGoalSecs // 3600
@@ -251,9 +252,6 @@ settingsPanelView handlers cfg =
         parseNonNeg str =
             String.toInt str |> Maybe.withDefault 0 |> max 0
 
-        dayLabels =
-            [ "M", "T", "W", "T", "F", "S", "S" ]
-
         toggleStudyDay idx =
             let
                 updatedDays =
@@ -271,7 +269,7 @@ settingsPanelView handlers cfg =
     in
     div [ class "stats-card stats-settings" ]
         [ div [ class "stats-settings-row" ]
-            [ span [ class "stats-label" ] [ text "Daily goal" ]
+            [ span [ class "stats-label" ] [ text t.statsDailyGoalLabel ]
             , div [ class "stats-inline-inputs" ]
                 [ input
                     [ class "stats-num-input"
@@ -292,7 +290,7 @@ settingsPanelView handlers cfg =
                 ]
             ]
         , div [ class "stats-settings-row" ]
-            [ span [ class "stats-label" ] [ text "Weekly goal" ]
+            [ span [ class "stats-label" ] [ text t.statsWeeklyGoalLabel ]
             , div [ class "stats-inline-inputs" ]
                 [ input
                     [ class "stats-num-input"
@@ -313,7 +311,7 @@ settingsPanelView handlers cfg =
                 ]
             ]
         , div [ class "stats-settings-row" ]
-            [ span [ class "stats-label" ] [ text "Study days" ]
+            [ span [ class "stats-label" ] [ text t.statsStudyDays ]
             , div [ class "stats-day-pills" ]
                 (List.indexedMap
                     (\idx lbl ->
@@ -339,11 +337,11 @@ settingsPanelView handlers cfg =
                             ]
                             [ text lbl ]
                     )
-                    dayLabels
+                    t.statsDayLetters
                 )
             ]
         , div [ class "stats-settings-row" ]
-            [ span [ class "stats-label" ] [ text "Day rollover" ]
+            [ span [ class "stats-label" ] [ text t.statsDayRollover ]
             , select
                 [ class "stats-select"
                 , onInput (\v -> handlers.onUpdateStatsConfig { cfg | dayRolloverHour = clamp 0 12 (parseNonNeg v) })
@@ -360,7 +358,7 @@ settingsPanelView handlers cfg =
                 )
             ]
         , div [ class "stats-settings-row" ]
-            [ span [ class "stats-label" ] [ text "Max pause gap" ]
+            [ span [ class "stats-label" ] [ text t.statsMaxPauseGap ]
             , div [ class "stats-inline-inputs" ]
                 [ input
                     [ class "stats-num-input"
@@ -369,11 +367,11 @@ settingsPanelView handlers cfg =
                     , value (String.fromInt maxPauseMins)
                     ]
                     []
-                , span [ class "stats-unit" ] [ text "min" ]
+                , span [ class "stats-unit" ] [ text t.statsMinUnit ]
                 ]
             ]
         , div [ class "stats-settings-row" ]
-            [ span [ class "stats-label" ] [ text "Goal notification" ]
+            [ span [ class "stats-label" ] [ text t.statsGoalNotification ]
             , div
                 [ class
                     ("checkbox"
@@ -394,19 +392,19 @@ settingsPanelView handlers cfg =
                 , onClick (handlers.onExport "json")
                 , type_ "button"
                 ]
-                [ text "Export JSON" ]
+                [ text t.statsExportJson ]
             , button
                 [ class "stats-small-btn"
                 , onClick (handlers.onExport "csv")
                 , type_ "button"
                 ]
-                [ text "Export CSV" ]
+                [ text t.statsExportCsv ]
             , button
                 [ class "stats-small-btn"
                 , onClick handlers.onImport
                 , type_ "button"
                 ]
-                [ text "Import JSON" ]
+                [ text t.statsImportJson ]
             ]
         ]
 
@@ -415,60 +413,51 @@ settingsPanelView handlers cfg =
 -- DAILY VIEW
 
 
-dailyView : EventHandlers msg -> StatsUiState -> DailyStatsView -> Html msg
-dailyView handlers ui daily =
+dailyView : EventHandlers msg -> Translations -> StatsUiState -> DailyStatsView -> Html msg
+dailyView handlers t ui daily =
     let
         goalStatusText =
             if daily.dailyGoalSecs == 0 then
-                "No daily goal set"
+                t.statsDailyGoalNone
 
             else if daily.goalRemainingSecs > 0 then
-                formatDuration daily.goalRemainingSecs ++ " left"
+                t.statsDailyGoalRemaining (formatDuration daily.goalRemainingSecs)
 
             else if daily.goalRemainingSecs == 0 then
-                "Daily goal met"
+                t.statsDailyGoalMet
 
             else
-                "Goal met (+" ++ formatDuration (abs daily.goalRemainingSecs) ++ ")"
+                t.statsDailyGoalMetSurplus (formatDuration (abs daily.goalRemainingSecs))
 
         paceText =
             if daily.weeklyGoalSecs == 0 then
                 ""
 
             else if daily.weeklyNetSecs >= daily.weeklyGoalSecs then
-                "Weekly goal reached"
+                t.statsWeeklyGoalReached
 
             else
-                "Pace: "
-                    ++ formatDuration daily.weeklyRequiredDailySecs
-                    ++ "/day ("
-                    ++ String.fromInt daily.weeklyRemainingStudyDays
-                    ++ (if daily.weeklyRemainingStudyDays == 1 then
-                            " day left)"
-
-                        else
-                            " days left)"
-                       )
+                t.statsPaceDaily (formatDuration daily.weeklyRequiredDailySecs) daily.weeklyRemainingStudyDays
     in
     div [ class "stats-content" ]
         [ if ui.adjustOpen then
-            manualAdjustView handlers ui daily.studyDay
+            manualAdjustView handlers t ui daily.studyDay
 
           else
             text ""
         , div [ class "stats-kpi-grid stats-kpi-grid--3" ]
-            [ kpiCard "Net Focus" (formatDuration daily.netSecs) True
-            , kpiCard "Gross Time" (formatDuration daily.grossSecs) False
-            , kpiCard "Efficiency" (formatEfficiency daily.efficiencyPct) False
+            [ kpiCard t.statsNet (formatDuration daily.netSecs) True
+            , kpiCard t.statsGross (formatDuration daily.grossSecs) False
+            , kpiCard t.statsEfficiency (formatEfficiency daily.efficiencyPct) False
             ]
         , div [ class "stats-card" ]
             [ div [ class "stats-progress-head" ]
-                [ span [ class "stats-label" ] [ text ("Goal: " ++ formatDuration daily.dailyGoalSecs) ]
+                [ span [ class "stats-label" ] [ text (t.statsDailyGoalLabel ++ ": " ++ formatDuration daily.dailyGoalSecs) ]
                 , span [ class "stats-accent-text" ] [ text goalStatusText ]
                 ]
             , progressBar daily.goalProgressPct
             , div [ class "stats-sub-row" ]
-                [ span [] [ text ("Break: " ++ formatDuration daily.breakSecs ++ " · Gap: " ++ formatDuration daily.pauseSecs) ]
+                [ span [] [ text (t.statsBreakGap (formatDuration daily.breakSecs) (formatDuration daily.pauseSecs)) ]
                 , if paceText /= "" then
                     span [] [ text paceText ]
 
@@ -476,13 +465,13 @@ dailyView handlers ui daily =
                     text ""
                 ]
             ]
-        , labelBreakdownView daily.labelBreakdown
-        , sessionsListView handlers daily.entries
+        , labelBreakdownView t daily.labelBreakdown
+        , sessionsListView handlers t daily.entries
         ]
 
 
-manualAdjustView : EventHandlers msg -> StatsUiState -> String -> Html msg
-manualAdjustView handlers ui studyDay =
+manualAdjustView : EventHandlers msg -> Translations -> StatsUiState -> String -> Html msg
+manualAdjustView handlers t ui studyDay =
     let
         parsedMins =
             String.toInt (String.trim ui.adjustMinutesInput)
@@ -494,7 +483,7 @@ manualAdjustView handlers ui studyDay =
             [ input
                 [ class "stats-num-input stats-adjust-mins"
                 , onInput handlers.onUpdateAdjustMinutes
-                , placeholder "Min"
+                , placeholder t.adjustMinPlaceholder
                 , type_ "number"
                 , value ui.adjustMinutesInput
                 ]
@@ -502,7 +491,7 @@ manualAdjustView handlers ui studyDay =
             , input
                 [ class "stats-text-input"
                 , onInput handlers.onUpdateAdjustLabel
-                , placeholder "Label (optional)"
+                , placeholder t.adjustLabelPlaceholder
                 , type_ "text"
                 , value ui.adjustLabelInput
                 ]
@@ -515,7 +504,7 @@ manualAdjustView handlers ui studyDay =
                 , type_ "checkbox"
                 ]
                 []
-            , span [] [ text "Also adjust Gross Time" ]
+            , span [] [ text t.adjustAlsoGross ]
             ]
         , div [ class "stats-adjust-actions" ]
             [ button
@@ -536,27 +525,43 @@ manualAdjustView handlers ui studyDay =
         ]
 
 
-sessionsListView : EventHandlers msg -> List DailyEntry -> Html msg
-sessionsListView handlers entries =
+sessionsListView : EventHandlers msg -> Translations -> List DailyEntry -> Html msg
+sessionsListView handlers t entries =
     div [ class "stats-card" ]
-        [ p [ class "stats-section-title" ] [ text "Sessions" ]
+        [ p [ class "stats-section-title" ] [ text t.statsSessions ]
         , if List.isEmpty entries then
-            p [ class "stats-empty-inline" ] [ text "No sessions logged for this day." ]
+            p [ class "stats-empty-inline" ] [ text t.statsNoSessions ]
 
           else
-            div [ class "stats-entry-list" ] (List.map (entryRowView handlers) entries)
+            div [ class "stats-entry-list" ] (List.map (entryRowView handlers t) entries)
         ]
 
 
-entryRowView : EventHandlers msg -> DailyEntry -> Html msg
-entryRowView handlers entry =
+kindLabel : Translations -> EntryKind -> String
+kindLabel t kind =
+    case kind of
+        Focus ->
+            t.entryKindFocus
+
+        LongBreak ->
+            t.entryKindLongBreak
+
+        ManualAdjustment ->
+            t.entryKindManual
+
+        ShortBreak ->
+            t.entryKindShortBreak
+
+
+entryRowView : EventHandlers msg -> Translations -> DailyEntry -> Html msg
+entryRowView handlers t entry =
     let
         isManual =
-            entry.kind == Stats.ManualAdjustment
+            entry.kind == ManualAdjustment
 
         displayLabel =
             if String.isEmpty entry.label then
-                entryKindToString entry.kind
+                kindLabel t entry.kind
 
             else
                 entry.label
@@ -565,7 +570,7 @@ entryRowView handlers entry =
             if isManual then
                 formatSignedDuration entry.netSecs
 
-            else if entry.kind == Stats.Focus then
+            else if entry.kind == Focus then
                 formatDuration entry.netSecs
 
             else
@@ -574,19 +579,19 @@ entryRowView handlers entry =
         metaText =
             if isManual then
                 if entry.grossSecs == 0 then
-                    "Manual (Net only)"
+                    t.entryManualNetOnly
 
                 else
-                    "Manual (Net & Gross)"
+                    t.entryManualNetGross
 
             else
                 entry.startTime
                     ++ "–"
                     ++ entry.endTime
                     ++ " · "
-                    ++ entryKindToString entry.kind
+                    ++ kindLabel t entry.kind
                     ++ (if entry.pauseSecs > 0 then
-                            " · " ++ formatDuration entry.pauseSecs ++ " pause"
+                            " · " ++ formatDuration entry.pauseSecs ++ " " ++ t.entryPauseSuffix
 
                         else
                             ""
@@ -601,7 +606,7 @@ entryRowView handlers entry =
             [ span
                 [ class
                     ("stats-entry-value"
-                        ++ (if entry.kind == Stats.Focus || isManual then
+                        ++ (if entry.kind == Focus || isManual then
                                 " is-focus"
 
                             else
@@ -614,13 +619,13 @@ entryRowView handlers entry =
                 button
                     [ class "stats-entry-del"
                     , onClick (handlers.onDeleteEntry entry.id)
-                    , title "Remove entry"
+                    , title t.entryRemoveTitle
                     , type_ "button"
                     ]
                     [ text "×" ]
 
               else
-                span [ class "stats-live-dot", title "Live session" ] []
+                span [ class "stats-live-dot", title t.statsLiveSession ] []
             ]
         ]
 
@@ -629,49 +634,47 @@ entryRowView handlers entry =
 -- WEEKLY VIEW
 
 
-weeklyView : EventHandlers msg -> WeeklyStatsView -> Html msg
-weeklyView handlers weekly =
+weeklyView : EventHandlers msg -> Translations -> WeeklyStatsView -> Html msg
+weeklyView handlers t weekly =
     let
         goalText =
             if weekly.weeklyGoalSecs == 0 then
-                "No weekly goal"
+                t.statsWeeklyGoalNone
 
             else if weekly.remainingSecs > 0 then
-                formatDuration weekly.remainingSecs
-                    ++ " left · "
-                    ++ formatDuration weekly.requiredDailySecs
-                    ++ "/day ("
-                    ++ String.fromInt weekly.remainingStudyDays
-                    ++ "d)"
+                t.statsWeeklyGoalRemaining
+                    (formatDuration weekly.remainingSecs)
+                    (formatDuration weekly.requiredDailySecs)
+                    weekly.remainingStudyDays
 
             else
-                "Weekly goal met (+" ++ formatDuration (abs weekly.remainingSecs) ++ ")"
+                t.statsWeeklyGoalMetSurplus (formatDuration (abs weekly.remainingSecs))
     in
     div [ class "stats-content" ]
         [ div [ class "stats-kpi-grid stats-kpi-grid--4" ]
-            [ kpiCard "Net" (formatDuration weekly.totalNetSecs) True
-            , kpiCard "Gross" (formatDuration weekly.totalGrossSecs) False
-            , kpiCard "Avg/Day" (formatDuration weekly.avgDailyNetSecs) False
-            , kpiCard "Eff." (formatEfficiency weekly.efficiencyPct) False
+            [ kpiCard t.statsNetShort (formatDuration weekly.totalNetSecs) True
+            , kpiCard t.statsGrossShort (formatDuration weekly.totalGrossSecs) False
+            , kpiCard t.statsAvg (formatDuration weekly.avgDailyNetSecs) False
+            , kpiCard t.statsEffShort (formatEfficiency weekly.efficiencyPct) False
             ]
         , div [ class "stats-card" ]
             [ div [ class "stats-progress-head" ]
-                [ span [ class "stats-label" ] [ text ("Goal: " ++ formatDuration weekly.weeklyGoalSecs) ]
+                [ span [ class "stats-label" ] [ text (t.statsWeeklyGoalLabel ++ ": " ++ formatDuration weekly.weeklyGoalSecs) ]
                 , span [ class "stats-accent-text" ] [ text (formatEfficiency weekly.goalProgressPct) ]
                 ]
             , progressBar weekly.goalProgressPct
             , div [ class "stats-sub-row" ] [ span [] [ text goalText ] ]
             ]
         , div [ class "stats-card" ]
-            [ p [ class "stats-section-title" ] [ text "Net vs Gross (click day to inspect)" ]
-            , weeklyBarChartView handlers weekly
+            [ p [ class "stats-section-title" ] [ text t.statsChartTitle ]
+            , weeklyBarChartView handlers t weekly
             ]
-        , labelBreakdownView weekly.labelBreakdown
+        , labelBreakdownView t weekly.labelBreakdown
         ]
 
 
-weeklyBarChartView : EventHandlers msg -> WeeklyStatsView -> Html msg
-weeklyBarChartView handlers weekly =
+weeklyBarChartView : EventHandlers msg -> Translations -> WeeklyStatsView -> Html msg
+weeklyBarChartView handlers t weekly =
     let
         maxSecs =
             weekly.days
@@ -721,7 +724,7 @@ weeklyBarChartView handlers weekly =
                         "var(--color-foreground-darkest)"
 
                 tooltip =
-                    day.studyDay ++ ": Net " ++ formatDuration day.netSecs ++ " / Gross " ++ formatDuration day.grossSecs
+                    t.statsWeeklyTooltip day.studyDay (formatDuration day.netSecs) (formatDuration day.grossSecs)
             in
             Svg.g
                 [ SvgAttr.class "stats-bar-group"
@@ -803,57 +806,53 @@ weeklyBarChartView handlers weekly =
 -- MONTHLY VIEW
 
 
-monthlyView : EventHandlers msg -> MonthlyStatsView -> Html msg
-monthlyView handlers monthly =
+monthlyView : EventHandlers msg -> Translations -> MonthlyStatsView -> Html msg
+monthlyView handlers t monthly =
     let
         weekdayHeaders =
-            [ "M", "T", "W", "T", "F", "S", "S" ]
+            t.statsDayLetters
                 |> List.map (\lbl -> span [ class "stats-cal-head" ] [ text lbl ])
 
         emptySlots =
             List.repeat (max 0 monthly.leadingEmptySlots) (div [ class "stats-cal-cell is-empty" ] [])
 
         dayCells =
-            List.map (monthCellView handlers) monthly.days
+            List.map (monthCellView handlers t) monthly.days
 
         bestDayText =
             case monthly.bestDay of
                 Just bd ->
-                    "Best: " ++ bd.displayLabel ++ " (" ++ formatDuration bd.netSecs ++ ")"
+                    t.statsBestDayPrefix ++ bd.displayLabel ++ " (" ++ formatDuration bd.netSecs ++ ")"
 
                 Nothing ->
-                    "No active days yet"
+                    t.statsNoActiveDays
     in
     div [ class "stats-content" ]
         [ div [ class "stats-kpi-grid stats-kpi-grid--4" ]
-            [ kpiCard "Net" (formatDuration monthly.totalNetSecs) True
-            , kpiCard "Days" (String.fromInt monthly.activeDays) False
-            , kpiCard "Avg" (formatDuration monthly.avgActiveDayNetSecs) False
-            , kpiCard "Eff." (formatEfficiency monthly.efficiencyPct) False
+            [ kpiCard t.statsNetShort (formatDuration monthly.totalNetSecs) True
+            , kpiCard t.statsDays (String.fromInt monthly.activeDays) False
+            , kpiCard t.statsAvg (formatDuration monthly.avgActiveDayNetSecs) False
+            , kpiCard t.statsEffShort (formatEfficiency monthly.efficiencyPct) False
             ]
         , div [ class "stats-card" ]
             [ div [ class "stats-sub-row stats-sub-row--top" ]
                 [ span [] [ text bestDayText ]
-                , span [ class "stats-accent-text" ] [ text ("Goal met: " ++ String.fromInt monthly.daysMetGoal ++ "d") ]
+                , span [ class "stats-accent-text" ] [ text (t.statsGoalMetDays monthly.daysMetGoal) ]
                 ]
             , div [ class "stats-cal-grid" ] (weekdayHeaders ++ emptySlots ++ dayCells)
             ]
-        , labelBreakdownView monthly.labelBreakdown
+        , labelBreakdownView t monthly.labelBreakdown
         ]
 
 
-monthCellView : EventHandlers msg -> MonthDayCell -> Html msg
-monthCellView handlers cell =
+monthCellView : EventHandlers msg -> Translations -> MonthDayCell -> Html msg
+monthCellView handlers t cell =
     let
         heatClass =
             "heat-" ++ String.fromInt (clamp 0 4 cell.intensity)
 
         tooltip =
-            cell.studyDay
-                ++ ": Net "
-                ++ formatDuration cell.netSecs
-                ++ " / Gross "
-                ++ formatDuration cell.grossSecs
+            t.statsWeeklyTooltip cell.studyDay (formatDuration cell.netSecs) (formatDuration cell.grossSecs)
     in
     button
         [ class
@@ -913,14 +912,14 @@ progressBar pct =
         ]
 
 
-labelBreakdownView : List LabelSummary -> Html msg
-labelBreakdownView items =
+labelBreakdownView : Translations -> List LabelSummary -> Html msg
+labelBreakdownView t items =
     if List.isEmpty items then
         text ""
 
     else
         div [ class "stats-card" ]
-            [ p [ class "stats-section-title" ] [ text "By Label" ]
+            [ p [ class "stats-section-title" ] [ text t.statsByLabel ]
             , div [ class "stats-label-list" ]
                 (List.map
                     (\item ->
