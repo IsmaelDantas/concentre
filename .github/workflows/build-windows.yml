@@ -4,6 +4,8 @@ on:
   push:
     branches:
       - feat/pt-br-windows
+    tags:
+      - "v*-ptbr"
   workflow_dispatch:
     inputs:
       create_release:
@@ -118,7 +120,7 @@ jobs:
   publish-release:
     name: Publish GitHub Release
     needs: [build-windows, build-linux]
-    if: github.event_name == 'workflow_dispatch' && inputs.create_release == true
+    if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.create_release == true)
     runs-on: ubuntu-24.04
     steps:
       - name: Checkout repository
@@ -139,7 +141,7 @@ jobs:
       - name: Create or update GitHub Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          TAG: ${{ inputs.release_tag || 'v1.0.1-ptbr' }}
+          TAG: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || inputs.release_tag || 'v1.0.1-ptbr' }}
         run: |
           shopt -s globstar nullglob
           ASSETS=(release-assets/**/*.exe release-assets/**/*.msi release-assets/**/*.deb)
@@ -149,5 +151,26 @@ jobs:
           else
             gh release create "$TAG" "${ASSETS[@]}" \
               --title "Concentré $TAG (PT-BR / EN)" \
-              --notes "Personal fork build with Net vs. Gross study hours tracker, Daily/Weekly/Monthly dashboards, and PT-BR/EN language switcher (default: PT-BR)."
+              --notes "$(cat <<'NOTES'
+          ## Concentré — Versão PT-BR / EN com Horas Líquidas
+
+          Build personalizado (fork de `vjousse/concentre`) com contabilizador de **Horas Líquidas × Brutas** e interface completa em **Português (BR)** (com troca para Inglês em Configurações).
+
+          ### Como instalar no Windows
+          1. Baixe o arquivo **`pomodorolm_1.0.1_x64-setup.exe`** (ou o `.msi`) na lista de **Assets** abaixo.
+          2. Execute o instalador.
+          3. Como o app não possui certificado comercial da Microsoft, o Windows SmartScreen pode exibir *"O Windows protegeu o computador"* — basta clicar em **Mais informações** → **Executar assim mesmo**.
+          4. Ao abrir, o app já inicia em **Português (BR)**. Clique no ícone de gráfico na gaveta para abrir o painel de **Estatísticas**.
+
+          ### Como instalar no Linux (Ubuntu / Linux Mint / Debian)
+          ```bash
+          sudo apt install ./pomodorolm_1.0.1_amd64.deb
+          ```
+
+          ### Novidades incluídas
+          - **Horas Líquidas × Brutas**: contabiliza cada segundo real de foco (inclusive se pausar/pular antes do fim), sem alterar a tela principal do timer.
+          - **Aba Estatísticas (Diário / Semanal / Mensal)**: meta diária, barras semanais, calendário mensal (heatmap), resumo por etiqueta, ajuste manual e exportação/importação em JSON e CSV.
+          - **Idioma PT-BR / EN**: interface, menu da bandeja, notificações e datas em português brasileiro por padrão, com seletor de idioma em Configurações → Geral.
+          NOTES
+          )"
           fi
